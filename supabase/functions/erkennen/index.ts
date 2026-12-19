@@ -9,7 +9,7 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const KATEGORIEN = ["Fliesen","Bodenbelag","Farbe & Lack","Tapete","Dämmung","Holz","Sanitär","Elektro","Fenster & Türen","Sonstiges"];
+const KATEGORIEN = ["Fliesen & Naturstein", "Parkett & Laminat", "Vinyl & Teppich", "Farben & Lacke", "Tapeten", "Holz & Platten", "Dämmung & Trockenbau", "Sanitär", "Elektro & Licht", "Fenster & Türen", "Sonstiges"];
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });

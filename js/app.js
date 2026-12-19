@@ -135,7 +135,7 @@ function renderNav() {
     ${link('#/nachrichten', 'Nachrichten')}
     ${link('#/meine', 'Meine Inserate')}
     ${link('#/konto', 'Konto')}
-    <a href="#/neu" class="btn btn-small">+ Inserieren</a>`;
+    <a href="#/neu" class="btn btn-small">Inserieren</a>`;
 }
 
 async function ladeUnread() {
@@ -160,17 +160,18 @@ function abonniereTreffer() {
 function inseratKarte(l) {
   const bild = l.photo_paths?.[0]
     ? `<img src="${esc(fotoUrl(l.photo_paths[0]))}" alt="" loading="lazy">`
-    : '<div class="kein-bild" aria-hidden="true">Kein Foto</div>';
-  const status = l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${esc(l.status)}</span>` : '';
+    : '<div class="kein-bild" aria-hidden="true"></div>';
+  const status = l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${l.status === 'reserviert' ? 'Reserviert' : 'Verkauft'}</span>` : '';
+  const zeile = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
   return `
     <a class="karte" href="#/inserat/${esc(l.id)}">
       <div class="karte-bild">${bild}${status}</div>
       <div class="karte-text">
-        <span class="kat">${esc(l.category)}</span>
         <h3>${esc(l.title)}</h3>
-        <p class="meta">${esc([l.manufacturer, l.series, l.color].filter(Boolean).join(' · '))}</p>
-        <p class="preis">${esc(fmtPreis(l.price_cents))}</p>
-        <p class="ort">PLZ ${esc(l.plz)} · ${esc(l.quantity)}</p>
+        <dl class="etikett">
+          ${zeile('Hersteller', l.manufacturer)}${zeile('Serie', l.series)}${zeile('Format', l.dimensions)}${zeile('Menge', l.quantity)}
+        </dl>
+        <p class="karte-fuss"><span class="preis">${esc(fmtPreis(l.price_cents))}</span><span class="ort">${esc(l.plz)}</span></p>
       </div>
     </a>`;
 }
@@ -186,11 +187,11 @@ async function seiteStart() {
 
   render(`
     <section class="hero">
-      <h1>Finde genau dein Material nach.</h1>
-      <p>Die gleiche Fliese, der gleiche Farbton, der gleiche Boden – aus Resten in deiner Nähe.</p>
+      <h1>Die Fliese, die dir fehlt, liegt bei jemand anderem im Keller.</h1>
+      <p>Finde ausgelaufene Fliesen, Böden und Farben aus Restbeständen in deiner Umgebung – oder gib deine eigenen Reste weiter.</p>
       <form id="suche" class="suchleiste" role="search">
         <label class="sr" for="q">Suchbegriff</label>
-        <input id="q" name="q" type="search" placeholder="z. B. Marazzi Mystone grau 60x60" value="${esc(q)}">
+        <input id="q" name="q" type="search" placeholder="Hersteller, Serie, Farbe oder Format" value="${esc(q)}">
         <label class="sr" for="kat">Kategorie</label>
         <select id="kat" name="kat">${optionen(KATEGORIEN, kat, 'Alle Kategorien')}</select>
         <label class="sr" for="plz">Postleitzahl</label>
@@ -200,15 +201,15 @@ async function seiteStart() {
         <button class="btn" type="submit">Suchen</button>
       </form>
       <div class="foto-suche">
-        <label class="btn btn-ghost" for="fotoSuche">📷 Mit Foto suchen</label>
+        <label class="link-btn" for="fotoSuche">Mit Foto suchen</label>
         <input id="fotoSuche" type="file" accept="image/*" hidden>
-        <span class="hinweis">Foto von Fliese, Etikett oder Packung – die KI erkennt das Produkt.</span>
+        <span class="hinweis">Fotografiere Fliese, Etikett oder Packung – das Produkt wird automatisch erkannt.</span>
       </div>
     </section>
     <section>
       <div class="liste-kopf">
-        <h2>${q || kat ? 'Suchergebnisse' : 'Neu eingestellt'}</h2>
-        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">🔔 Als Suchauftrag speichern</button>' : ''}
+        <h2>${q || kat ? 'Ergebnisse' : 'Zuletzt eingestellt'}</h2>
+        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">Benachrichtigen, wenn es auftaucht</button>' : ''}
       </div>
       <div id="ergebnisse" class="raster"><p class="loading">Lädt …</p></div>
     </section>`);
@@ -256,8 +257,9 @@ async function seiteStart() {
   if (error) { box.innerHTML = '<p class="leer">Die Suche hat nicht geklappt. Bitte lade die Seite neu.</p>'; console.error(error); return; }
   if (!data.length) {
     box.innerHTML = `<div class="leer">
-      <p><b>Noch nichts gefunden.</b></p>
-      <p>${q ? 'Speichere die Suche als Suchauftrag – wir melden uns, sobald jemand dein Material einstellt.' : 'Hier ist noch nichts eingestellt. Sei die oder der Erste!'}</p>
+      <p><b>${q ? 'Dazu gibt es gerade kein Angebot.' : 'Noch keine Inserate.'}</b></p>
+      <p>${q ? 'Lass dich benachrichtigen, sobald jemand dieses Material einstellt.' : 'Stell deine Reste als Erste oder Erster ein.'}</p>
+      ${q ? '' : '<a class="btn" href="#/neu">Material inserieren</a>'}
     </div>`;
     return;
   }
@@ -323,25 +325,24 @@ async function seiteInserat(id) {
   const meins = state.user?.id === l.user_id;
   const fotos = l.photo_paths.length
     ? l.photo_paths.map((p, i) => `<img src="${esc(fotoUrl(p))}" alt="Foto ${i + 1} von ${esc(l.title)}">`).join('')
-    : '<div class="kein-bild gross">Kein Foto</div>';
+    : '<div class="kein-bild gross" aria-hidden="true"></div>';
   const zeile = (k, v) => (v ? `<tr><th>${k}</th><td>${esc(v)}</td></tr>` : '');
 
   render(`
     <article class="detail">
       <div class="galerie">${fotos}</div>
       <div class="detail-info">
-        <span class="kat">${esc(l.category)}</span>
+        <p class="kat">${esc(l.category)}</p>
         ${l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${esc(l.status)}</span>` : ''}
         <h1>${esc(l.title)}</h1>
         <p class="preis gross">${esc(fmtPreis(l.price_cents))}</p>
         <table class="daten">
           ${zeile('Hersteller', l.manufacturer)}${zeile('Serie', l.series)}${zeile('Farbe', l.color)}
-          ${zeile('Maße', l.dimensions)}${zeile('Menge', l.quantity)}${zeile('Abholung', `PLZ ${l.plz}`)}
+          ${zeile('Format', l.dimensions)}${zeile('Menge', l.quantity)}${zeile('Abholung', `PLZ ${l.plz}`)}
         </table>
         ${l.description ? `<p class="beschreibung">${esc(l.description)}</p>` : ''}
-        <p class="anbieter">Angeboten von <b>${esc(l.profiles?.display_name || 'Nutzer')}</b>
-          · <span class="tag tag-${esc(l.seller_type)}">${l.seller_type === 'gewerblich' ? 'Gewerblich' : 'Privat'}</span>
-          · seit ${esc(fmtDatum(l.created_at))}</p>
+        <p class="anbieter">${esc(l.profiles?.display_name || 'Nutzer')}, ${l.seller_type === 'gewerblich' ? 'gewerblich' : 'privat'}<br>
+          <span class="meta">Eingestellt am ${esc(fmtDatum(l.created_at))}</span></p>
         <p class="hinweis">${l.seller_type === 'gewerblich'
           ? 'Gewerblicher Anbieter: Es gelten die Verbraucherrechte, z. B. das Rücktrittsrecht bei Fernabsatz.'
           : 'Privatverkauf: Kein gesetzliches Rücktrittsrecht, in der Regel ohne Gewährleistung.'}</p>
@@ -447,12 +448,12 @@ async function seiteFormular(id) {
           <p class="hinweis">Am besten mit Etikett oder Packung im Bild. Standortdaten werden beim Hochladen entfernt.
             Achte darauf, dass keine Personen oder Adressen zu sehen sind.</p>
           <div id="fotoliste" class="fotoliste"></div>
-          <label class="btn btn-ghost" for="fotoInput">📷 Foto hinzufügen</label>
+          <label class="btn btn-ghost" for="fotoInput">Foto hinzufügen</label>
           <input id="fotoInput" type="file" accept="image/*" multiple hidden>
-          <button type="button" class="btn btn-ghost" id="kiBtn" hidden>✨ Daten aus dem ersten Foto erkennen</button>
+          <button type="button" class="btn btn-ghost" id="kiBtn" hidden>Angaben aus Foto übernehmen</button>
           <p id="kiStatus" class="hinweis" aria-live="polite"></p>
         </fieldset>
-        <label>Titel *<input name="title" required minlength="3" maxlength="120" value="${esc(l.title)}" placeholder="z. B. Bodenfliesen 60x60 grau matt"></label>
+        <label>Titel *<input name="title" required minlength="3" maxlength="120" value="${esc(l.title)}" placeholder="z. B. Feinsteinzeug 60 × 60 grau matt"></label>
         <div class="zwei">
           <label>Kategorie *<select name="category" required>${optionen(KATEGORIEN, l.category, 'Bitte wählen')}</select></label>
           <label>Hersteller<input name="manufacturer" maxlength="80" value="${esc(l.manufacturer)}"></label>
@@ -462,7 +463,7 @@ async function seiteFormular(id) {
           <label>Farbe / Farbton<input name="color" maxlength="80" value="${esc(l.color)}"></label>
         </div>
         <div class="zwei">
-          <label>Maße / Format<input name="dimensions" maxlength="80" value="${esc(l.dimensions)}" placeholder="z. B. 60 x 60 cm"></label>
+          <label>Format / Maße<input name="dimensions" maxlength="80" value="${esc(l.dimensions)}" placeholder="z. B. 60 x 60 cm"></label>
           <label>Menge *<input name="quantity" required maxlength="80" value="${esc(l.quantity)}" placeholder="z. B. 3 Pakete, 4,3 m²"></label>
         </div>
         <div class="zwei">
@@ -594,7 +595,7 @@ async function seiteMeine() {
 async function seiteSuchauftraege() {
   if (brauchtLogin()) return;
   render(`
-    <div class="liste-kopf"><h1>Suchaufträge</h1><button class="btn" id="neuSuche">+ Neuer Suchauftrag</button></div>
+    <div class="liste-kopf"><h1>Suchaufträge</h1><button class="btn" id="neuSuche">Suchauftrag anlegen</button></div>
     <h2>Treffer</h2><div id="treffer" class="raster"><p class="loading">Lädt …</p></div>
     <h2>Deine Suchaufträge</h2><div id="suchen"><p class="loading">Lädt …</p></div>`);
   document.getElementById('neuSuche').onclick = () => sucheSpeichernDialog();
@@ -613,7 +614,7 @@ async function seiteSuchauftraege() {
   const umkreisLabel = (v) => UMKREIS.find((u) => u.value === v)?.label || v;
   sBox.innerHTML = (suchen || []).length ? `<ul class="suchliste">${suchen.map((s) => `
       <li>
-        <div><b>${esc(s.query)}</b><span class="meta">${esc(s.category || 'Alle Kategorien')} · PLZ ${esc(s.plz)} · ${esc(umkreisLabel(s.scope))}</span></div>
+        <div><b>${esc(s.query)}</b><span class="meta">${esc(s.category || 'Alle Kategorien')}, ${esc(umkreisLabel(s.scope))} um ${esc(s.plz)}</span></div>
         <div class="aktionen">
           <a class="btn btn-ghost btn-small" href="#/?q=${encodeURIComponent(s.query)}&plz=${esc(s.plz)}&umkreis=${esc(s.scope)}${s.category ? `&kat=${encodeURIComponent(s.category)}` : ''}">Jetzt suchen</a>
           <label class="schalter"><input type="checkbox" data-aktiv="${esc(s.id)}" ${s.active ? 'checked' : ''}> aktiv</label>
@@ -655,8 +656,8 @@ async function seiteNachrichten() {
     const ichKaufe = c.buyer_id === state.user.id;
     const partner = ichKaufe ? c.seller?.display_name : c.buyer?.display_name;
     const bild = c.listings?.photo_paths?.[0] ? `<img src="${esc(fotoUrl(c.listings.photo_paths[0]))}" alt="">` : '<span class="kein-bild klein"></span>';
-    return `<li><a href="#/chat/${esc(c.id)}">${bild}<span><b>${esc(c.listings?.title || 'Inserat')}</b>
-      <span class="meta">${ichKaufe ? 'Anbieter' : 'Interessent'}: ${esc(partner || 'Nutzer')} · ${esc(fmtZeit(c.last_message_at))}</span></span></a></li>`;
+    return `<li><a href="#/chat/${esc(c.id)}">${bild}<span class="chat-info"><span><b>${esc(c.listings?.title || 'Inserat')}</b>
+      <span class="meta">${esc(partner || 'Nutzer')}, ${ichKaufe ? 'Anbieter' : 'Interessent'}</span></span><time class="meta">${esc(fmtZeit(c.last_message_at))}</time></span></a></li>`;
   }).join('')}</ul>` : '<p class="leer">Noch keine Nachrichten. Schreib einem Anbieter direkt im Inserat.</p>';
 }
 
@@ -671,9 +672,9 @@ async function seiteChat(id) {
   render(`
     <section class="chat">
       <div class="chat-kopf">
-        <a href="#/nachrichten" class="zurueck">← Alle Nachrichten</a>
+        <a href="#/nachrichten" class="zurueck">Alle Nachrichten</a>
         <h1>${esc(partner || 'Nutzer')}</h1>
-        <a href="#/inserat/${esc(c.listing_id)}" class="meta">zu: ${esc(c.listings?.title || 'Inserat')}</a>
+        <a href="#/inserat/${esc(c.listing_id)}" class="meta">${esc(c.listings?.title || 'Inserat')}</a>
       </div>
       <p class="hinweis">Teile deine genaue Adresse erst, wenn ihr euch einig seid. Bezahle nie im Voraus an Unbekannte.</p>
       <ol id="verlauf" class="verlauf"><li class="loading">Lädt …</li></ol>
@@ -767,7 +768,7 @@ function seiteLogin() {
         <button class="link" type="button" id="vergessen">Passwort vergessen?</button>
       </form>
       <form id="registrieren" hidden>
-        <label>Anzeigename<input name="name" required maxlength="40" placeholder="z. B. Dominik aus Wien"></label>
+        <label>Anzeigename<input name="name" required maxlength="40" placeholder="So sehen dich andere"></label>
         <label>E-Mail<input name="email" type="email" required autocomplete="email"></label>
         <label>Passwort (mind. 8 Zeichen)<input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
         <label class="check"><input type="checkbox" required> Ich bin mindestens 18 Jahre alt und akzeptiere die

@@ -4,8 +4,17 @@ export const SUPABASE_URL = 'https://goxwkyqhxgrcqqhjqhga.supabase.co';
 export const SUPABASE_KEY = 'sb_publishable_CFNXbJ6izmc8XLv6bJQRtw_DQNWYmqc';
 
 export const KATEGORIEN = [
-  'Fliesen', 'Bodenbelag', 'Farbe & Lack', 'Tapete', 'Dämmung',
-  'Holz', 'Sanitär', 'Elektro', 'Fenster & Türen', 'Sonstiges',
+  'Fliesen & Naturstein',
+  'Parkett & Laminat',
+  'Vinyl & Teppich',
+  'Farben & Lacke',
+  'Tapeten',
+  'Holz & Platten',
+  'Dämmung & Trockenbau',
+  'Sanitär',
+  'Elektro & Licht',
+  'Fenster & Türen',
+  'Sonstiges',
 ];
 
 export const UMKREIS = [
