@@ -1,0 +1,979 @@
+import { createClient } from '../vendor/supabase.js';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js';
+
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
+  auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+});
+
+const app = document.getElementById('app');
+const nav = document.getElementById('nav');
+const modal = document.getElementById('modal');
+
+const state = { user: null, profile: null, unread: 0, channels: [], recovery: false };
+
+/* ---------- Hilfsfunktionen ---------- */
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const fmtPreis = (cents) => {
+  if (cents === null || cents === undefined) return 'Preis auf Anfrage';
+  if (cents === 0) return 'Zu verschenken';
+  return (cents / 100).toLocaleString('de-AT', { style: 'currency', currency: 'EUR' });
+};
+
+const fmtDatum = (iso) => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const fmtZeit = (iso) => new Date(iso).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+
+const fotoUrl = (path) => sb.storage.from('fotos').getPublicUrl(path).data.publicUrl;
+
+const optionen = (list, selected, leer) =>
+  (leer ? `<option value="">${esc(leer)}</option>` : '') +
+  list.map((o) => {
+    const value = typeof o === 'string' ? o : o.value;
+    const label = typeof o === 'string' ? o : o.label;
+    return `<option value="${esc(value)}"${value === selected ? ' selected' : ''}>${esc(label)}</option>`;
+  }).join('');
+
+let toastTimer;
+function toast(text, art = 'ok') {
+  const el = document.getElementById('toast');
+  el.textContent = text;
+  el.className = `show ${art}`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { el.className = ''; }, 4000);
+}
+
+function fehler(err, fallback = 'Das hat nicht geklappt. Bitte versuch es noch einmal.') {
+  console.error(err);
+  const msg = err?.message || '';
+  const bekannt = {
+    'Invalid login credentials': 'E-Mail oder Passwort stimmt nicht.',
+    'Email not confirmed': 'Bitte bestätige zuerst deine E-Mail-Adresse (Link im Postfach).',
+    'User already registered': 'Mit dieser E-Mail gibt es schon ein Konto.',
+  };
+  toast(bekannt[msg] || (msg.startsWith('Password should') ? 'Das Passwort muss mindestens 8 Zeichen haben.' : fallback), 'error');
+}
+
+function render(html) {
+  app.innerHTML = html;
+  app.focus({ preventScroll: true });
+  window.scrollTo(0, 0);
+}
+
+function busy(button, an) {
+  if (!button) return;
+  button.disabled = an;
+  if (an) { button.dataset.text = button.textContent; button.textContent = 'Einen Moment …'; }
+  else if (button.dataset.text) button.textContent = button.dataset.text;
+}
+
+function brauchtLogin() {
+  if (state.user) return false;
+  sessionStorage.setItem('nach_login', location.hash);
+  location.hash = '#/login';
+  return true;
+}
+
+function plzGueltig(plz) { return /^[0-9]{4,5}$/.test(plz); }
+
+function meinePlz() { try { return localStorage.getItem('plz') || ''; } catch { return ''; } }
+function merkePlz(plz) { try { if (plzGueltig(plz)) localStorage.setItem('plz', plz); } catch { /* egal */ } }
+
+/* ---------- Bilder: verkleinern und Metadaten (GPS) entfernen ---------- */
+
+async function bildVerarbeiten(file, maxSeite = 1600, qualitaet = 0.82) {
+  if (!file.type.startsWith('image/')) throw new Error('Bitte nur Bilder hochladen.');
+  let quelle;
+  try {
+    quelle = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  } catch {
+    // Fallback für ältere Browser: über ein <img>-Element laden
+    const url = URL.createObjectURL(file);
+    quelle = await new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error('Dieses Bildformat wird nicht unterstützt. Bitte JPG oder PNG verwenden.'));
+      img.src = url;
+    }).finally(() => setTimeout(() => URL.revokeObjectURL(url), 0));
+  }
+  const breite = quelle.naturalWidth || quelle.width;
+  const hoehe = quelle.naturalHeight || quelle.height;
+  const faktor = Math.min(1, maxSeite / Math.max(breite, hoehe));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(breite * faktor);
+  canvas.height = Math.round(hoehe * faktor);
+  canvas.getContext('2d').drawImage(quelle, 0, 0, canvas.width, canvas.height);
+  quelle.close?.();
+  // Ein neu gezeichnetes Canvas enthält keine EXIF-Daten mehr (kein GPS, keine Kameradaten).
+  return new Promise((resolve, reject) => canvas.toBlob(
+    (b) => (b ? resolve(b) : reject(new Error('Bild konnte nicht verarbeitet werden.'))), 'image/jpeg', qualitaet));
+}
+
+const blobZuBase64 = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result).split(',')[1]);
+  r.onerror = reject;
+  r.readAsDataURL(blob);
+});
+
+/* ---------- Navigation ---------- */
+
+function renderNav() {
+  const route = location.hash || '#/';
+  const link = (href, text, extra = '') =>
+    `<a href="${href}"${route === href || (href !== '#/' && route.startsWith(href)) ? ' aria-current="page"' : ''}>${text}${extra}</a>`;
+  if (!state.user) {
+    nav.innerHTML = `${link('#/', 'Suchen')}<a href="#/login" class="btn btn-small">Anmelden</a>`;
+    return;
+  }
+  const badge = state.unread ? ` <span class="badge" aria-label="${state.unread} neue Treffer">${state.unread}</span>` : '';
+  nav.innerHTML = `
+    ${link('#/', 'Suchen')}
+    ${link('#/suchauftraege', 'Suchaufträge', badge)}
+    ${link('#/nachrichten', 'Nachrichten')}
+    ${link('#/meine', 'Meine Inserate')}
+    ${link('#/konto', 'Konto')}
+    <a href="#/neu" class="btn btn-small">+ Inserieren</a>`;
+}
+
+async function ladeUnread() {
+  if (!state.user) { state.unread = 0; return; }
+  const { count } = await sb.from('notifications').select('id', { count: 'exact', head: true }).eq('read', false);
+  state.unread = count || 0;
+}
+
+function abonniereTreffer() {
+  state.channels.forEach((c) => sb.removeChannel(c));
+  state.channels = [];
+  if (!state.user) return;
+  const ch = sb.channel('treffer')
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications', filter: `user_id=eq.${state.user.id}` },
+      async () => { await ladeUnread(); renderNav(); toast('Neuer Treffer für einen deiner Suchaufträge!'); })
+    .subscribe();
+  state.channels.push(ch);
+}
+
+/* ---------- Karten ---------- */
+
+function inseratKarte(l) {
+  const bild = l.photo_paths?.[0]
+    ? `<img src="${esc(fotoUrl(l.photo_paths[0]))}" alt="" loading="lazy">`
+    : '<div class="kein-bild" aria-hidden="true">Kein Foto</div>';
+  const status = l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${esc(l.status)}</span>` : '';
+  return `
+    <a class="karte" href="#/inserat/${esc(l.id)}">
+      <div class="karte-bild">${bild}${status}</div>
+      <div class="karte-text">
+        <span class="kat">${esc(l.category)}</span>
+        <h3>${esc(l.title)}</h3>
+        <p class="meta">${esc([l.manufacturer, l.series, l.color].filter(Boolean).join(' · '))}</p>
+        <p class="preis">${esc(fmtPreis(l.price_cents))}</p>
+        <p class="ort">PLZ ${esc(l.plz)} · ${esc(l.quantity)}</p>
+      </div>
+    </a>`;
+}
+
+/* ---------- Seiten ---------- */
+
+async function seiteStart() {
+  const p = new URLSearchParams(location.hash.split('?')[1] || '');
+  const q = p.get('q') || '';
+  const kat = p.get('kat') || '';
+  const plz = p.get('plz') || meinePlz();
+  const umkreis = p.get('umkreis') || (plz ? 'region' : 'alle');
+
+  render(`
+    <section class="hero">
+      <h1>Finde genau dein Material nach.</h1>
+      <p>Die gleiche Fliese, der gleiche Farbton, der gleiche Boden – aus Resten in deiner Nähe.</p>
+      <form id="suche" class="suchleiste" role="search">
+        <label class="sr" for="q">Suchbegriff</label>
+        <input id="q" name="q" type="search" placeholder="z. B. Marazzi Mystone grau 60x60" value="${esc(q)}">
+        <label class="sr" for="kat">Kategorie</label>
+        <select id="kat" name="kat">${optionen(KATEGORIEN, kat, 'Alle Kategorien')}</select>
+        <label class="sr" for="plz">Postleitzahl</label>
+        <input id="plz" name="plz" inputmode="numeric" maxlength="5" placeholder="PLZ" value="${esc(plz)}">
+        <label class="sr" for="umkreis">Umkreis</label>
+        <select id="umkreis" name="umkreis">${optionen(UMKREIS, umkreis)}</select>
+        <button class="btn" type="submit">Suchen</button>
+      </form>
+      <div class="foto-suche">
+        <label class="btn btn-ghost" for="fotoSuche">📷 Mit Foto suchen</label>
+        <input id="fotoSuche" type="file" accept="image/*" hidden>
+        <span class="hinweis">Foto von Fliese, Etikett oder Packung – die KI erkennt das Produkt.</span>
+      </div>
+    </section>
+    <section>
+      <div class="liste-kopf">
+        <h2>${q || kat ? 'Suchergebnisse' : 'Neu eingestellt'}</h2>
+        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">🔔 Als Suchauftrag speichern</button>' : ''}
+      </div>
+      <div id="ergebnisse" class="raster"><p class="loading">Lädt …</p></div>
+    </section>`);
+
+  document.getElementById('suche').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const neu = new URLSearchParams();
+    for (const k of ['q', 'kat', 'plz', 'umkreis']) { const v = String(f.get(k) || '').trim(); if (v) neu.set(k, v); }
+    const plzWert = neu.get('plz');
+    if (plzWert && !plzGueltig(plzWert)) { toast('Die Postleitzahl braucht 4 oder 5 Ziffern.', 'error'); return; }
+    if (plzWert) merkePlz(plzWert);
+    location.hash = `#/?${neu.toString()}`;
+  });
+
+  document.getElementById('fotoSuche').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!state.user) { toast('Für die Foto-Suche bitte anmelden.', 'error'); brauchtLogin(); return; }
+    toast('Foto wird erkannt …');
+    try {
+      const daten = await erkenne(file);
+      const begriffe = [daten.manufacturer, daten.series, daten.color, daten.dimensions].filter(Boolean).join(' ') || daten.title;
+      const neu = new URLSearchParams({ q: begriffe });
+      if (daten.category && daten.category !== 'Sonstiges') neu.set('kat', daten.category);
+      const plzWert = document.getElementById('plz').value.trim();
+      if (plzGueltig(plzWert)) { neu.set('plz', plzWert); neu.set('umkreis', document.getElementById('umkreis').value); }
+      location.hash = `#/?${neu.toString()}`;
+    } catch (err) { fehler(err, err.message); }
+  });
+
+  document.getElementById('alsSuchauftrag')?.addEventListener('click', () => {
+    if (brauchtLogin()) return;
+    sucheSpeichernDialog({ query: q, category: kat, plz, scope: umkreis });
+  });
+
+  const { data, error } = await sb.rpc('search_listings', {
+    q: q || null,
+    p_plz: plzGueltig(plz) && (q || kat || p.get('plz')) ? plz : null,
+    p_scope: umkreis,
+    p_category: kat || null,
+  });
+  const box = document.getElementById('ergebnisse');
+  if (!box) return;
+  if (error) { box.innerHTML = '<p class="leer">Die Suche hat nicht geklappt. Bitte lade die Seite neu.</p>'; console.error(error); return; }
+  if (!data.length) {
+    box.innerHTML = `<div class="leer">
+      <p><b>Noch nichts gefunden.</b></p>
+      <p>${q ? 'Speichere die Suche als Suchauftrag – wir melden uns, sobald jemand dein Material einstellt.' : 'Hier ist noch nichts eingestellt. Sei die oder der Erste!'}</p>
+    </div>`;
+    return;
+  }
+  box.innerHTML = data.map(inseratKarte).join('');
+}
+
+async function erkenne(file) {
+  const blob = await bildVerarbeiten(file, 1024, 0.8);
+  const image = await blobZuBase64(blob);
+  const { data, error } = await sb.functions.invoke('erkennen', { body: { image, mediaType: 'image/jpeg' } });
+  if (error) {
+    let msg = 'Die Erkennung hat nicht geklappt. Bitte trag die Daten von Hand ein.';
+    try { const j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch { /* egal */ }
+    throw new Error(msg);
+  }
+  return data;
+}
+
+function sucheSpeichernDialog(vorlage = {}) {
+  modal.innerHTML = `
+    <form method="dialog" id="suchForm" class="dialog">
+      <h2>Suchauftrag speichern</h2>
+      <p class="hinweis">Sobald jemand passendes Material einstellt, bekommst du einen Treffer.</p>
+      <label>Was suchst du?<input name="query" required minlength="2" maxlength="200" value="${esc(vorlage.query || '')}" placeholder="z. B. Marazzi Mystone grau"></label>
+      <label>Kategorie<select name="category">${optionen(KATEGORIEN, vorlage.category || '', 'Egal')}</select></label>
+      <div class="zwei">
+        <label>Deine PLZ<input name="plz" required inputmode="numeric" pattern="[0-9]{4,5}" maxlength="5" value="${esc(vorlage.plz || meinePlz())}"></label>
+        <label>Umkreis<select name="scope">${optionen(UMKREIS, vorlage.scope || 'region')}</select></label>
+      </div>
+      <div class="aktionen">
+        <button type="button" class="btn btn-ghost" value="cancel" id="abbrechen">Abbrechen</button>
+        <button class="btn" type="submit">Speichern</button>
+      </div>
+    </form>`;
+  modal.showModal();
+  document.getElementById('abbrechen').onclick = () => modal.close();
+  document.getElementById('suchForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const plz = String(f.get('plz')).trim();
+    if (!plzGueltig(plz)) { toast('Die Postleitzahl braucht 4 oder 5 Ziffern.', 'error'); return; }
+    const btn = e.target.querySelector('[type=submit]');
+    busy(btn, true);
+    const { error } = await sb.from('searches').insert({
+      user_id: state.user.id,
+      query: String(f.get('query')).trim(),
+      category: f.get('category') || null,
+      plz,
+      scope: f.get('scope'),
+    });
+    busy(btn, false);
+    if (error) return fehler(error);
+    merkePlz(plz);
+    modal.close();
+    toast('Suchauftrag gespeichert.');
+    if (location.hash.startsWith('#/suchauftraege')) router();
+  });
+}
+
+async function seiteInserat(id) {
+  const { data: l, error } = await sb.from('listings').select('*, profiles(display_name)').eq('id', id).maybeSingle();
+  if (error || !l) { render('<p class="leer">Dieses Inserat gibt es nicht mehr.</p>'); return; }
+  const meins = state.user?.id === l.user_id;
+  const fotos = l.photo_paths.length
+    ? l.photo_paths.map((p, i) => `<img src="${esc(fotoUrl(p))}" alt="Foto ${i + 1} von ${esc(l.title)}">`).join('')
+    : '<div class="kein-bild gross">Kein Foto</div>';
+  const zeile = (k, v) => (v ? `<tr><th>${k}</th><td>${esc(v)}</td></tr>` : '');
+
+  render(`
+    <article class="detail">
+      <div class="galerie">${fotos}</div>
+      <div class="detail-info">
+        <span class="kat">${esc(l.category)}</span>
+        ${l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${esc(l.status)}</span>` : ''}
+        <h1>${esc(l.title)}</h1>
+        <p class="preis gross">${esc(fmtPreis(l.price_cents))}</p>
+        <table class="daten">
+          ${zeile('Hersteller', l.manufacturer)}${zeile('Serie', l.series)}${zeile('Farbe', l.color)}
+          ${zeile('Maße', l.dimensions)}${zeile('Menge', l.quantity)}${zeile('Abholung', `PLZ ${l.plz}`)}
+        </table>
+        ${l.description ? `<p class="beschreibung">${esc(l.description)}</p>` : ''}
+        <p class="anbieter">Angeboten von <b>${esc(l.profiles?.display_name || 'Nutzer')}</b>
+          · <span class="tag tag-${esc(l.seller_type)}">${l.seller_type === 'gewerblich' ? 'Gewerblich' : 'Privat'}</span>
+          · seit ${esc(fmtDatum(l.created_at))}</p>
+        <p class="hinweis">${l.seller_type === 'gewerblich'
+          ? 'Gewerblicher Anbieter: Es gelten die Verbraucherrechte, z. B. das Rücktrittsrecht bei Fernabsatz.'
+          : 'Privatverkauf: Kein gesetzliches Rücktrittsrecht, in der Regel ohne Gewährleistung.'}</p>
+        <div class="aktionen">
+          ${meins ? `
+            <a class="btn" href="#/bearbeiten/${esc(l.id)}">Bearbeiten</a>
+            <select id="status" aria-label="Status ändern">${optionen([
+              { value: 'aktiv', label: 'Aktiv' }, { value: 'reserviert', label: 'Reserviert' }, { value: 'verkauft', label: 'Verkauft' }], l.status)}</select>
+            <button class="btn btn-danger" id="loeschen">Löschen</button>`
+          : `
+            <button class="btn" id="kontakt" ${l.status === 'verkauft' ? 'disabled' : ''}>Nachricht schreiben</button>
+            <button class="btn btn-ghost btn-small" id="melden">Inserat melden</button>`}
+        </div>
+      </div>
+    </article>`);
+
+  if (meins) {
+    document.getElementById('status').addEventListener('change', async (e) => {
+      const { error: err } = await sb.from('listings').update({ status: e.target.value }).eq('id', l.id);
+      if (err) return fehler(err);
+      toast('Status geändert.');
+    });
+    document.getElementById('loeschen').addEventListener('click', async () => {
+      if (!confirm('Inserat wirklich löschen? Das lässt sich nicht rückgängig machen.')) return;
+      if (l.photo_paths.length) await sb.storage.from('fotos').remove(l.photo_paths);
+      const { error: err } = await sb.from('listings').delete().eq('id', l.id);
+      if (err) return fehler(err);
+      toast('Inserat gelöscht.');
+      location.hash = '#/meine';
+    });
+  } else {
+    document.getElementById('kontakt').addEventListener('click', async () => {
+      if (brauchtLogin()) return;
+      const { data: vorhanden } = await sb.from('conversations').select('id')
+        .eq('listing_id', l.id).eq('buyer_id', state.user.id).maybeSingle();
+      if (vorhanden) { location.hash = `#/chat/${vorhanden.id}`; return; }
+      const { data: neu, error: err } = await sb.from('conversations')
+        .insert({ listing_id: l.id, buyer_id: state.user.id, seller_id: l.user_id }).select('id').single();
+      if (err) return fehler(err);
+      location.hash = `#/chat/${neu.id}`;
+    });
+    document.getElementById('melden').addEventListener('click', () => {
+      if (brauchtLogin()) return;
+      meldenDialog(l.id);
+    });
+  }
+}
+
+function meldenDialog(listingId) {
+  modal.innerHTML = `
+    <form id="meldeForm" class="dialog">
+      <h2>Inserat melden</h2>
+      <p class="hinweis">Wir prüfen jede Meldung und entfernen rechtswidrige Inserate.</p>
+      <label>Grund<select name="reason" required>
+        <option value="rechtswidrig">Rechtswidriges Angebot</option>
+        <option value="gefaehrlich">Gefährlicher Stoff (z. B. Asbest)</option>
+        <option value="betrug">Verdacht auf Betrug</option>
+        <option value="falsche_angaben">Falsche Angaben</option>
+        <option value="sonstiges">Sonstiges</option>
+      </select></label>
+      <label>Details (freiwillig)<textarea name="details" maxlength="1000" rows="4"></textarea></label>
+      <div class="aktionen">
+        <button type="button" class="btn btn-ghost" id="abbrechen">Abbrechen</button>
+        <button class="btn" type="submit">Meldung senden</button>
+      </div>
+    </form>`;
+  modal.showModal();
+  document.getElementById('abbrechen').onclick = () => modal.close();
+  document.getElementById('meldeForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const { error } = await sb.from('reports').insert({
+      listing_id: listingId, reporter_id: state.user.id,
+      reason: f.get('reason'), details: String(f.get('details') || '').trim() || null,
+    });
+    modal.close();
+    if (error?.code === '23505') return toast('Du hast dieses Inserat schon gemeldet.');
+    if (error) return fehler(error);
+    toast('Danke! Deine Meldung ist eingegangen.');
+  });
+}
+
+async function seiteFormular(id) {
+  if (brauchtLogin()) return;
+  let l = { title: '', category: '', manufacturer: '', series: '', color: '', dimensions: '', quantity: '',
+    price_cents: null, description: '', plz: meinePlz(), seller_type: 'privat', photo_paths: [] };
+  if (id) {
+    const { data, error } = await sb.from('listings').select('*').eq('id', id).maybeSingle();
+    if (error || !data || data.user_id !== state.user.id) { render('<p class="leer">Dieses Inserat kannst du nicht bearbeiten.</p>'); return; }
+    l = data;
+  }
+  const preisText = l.price_cents === null ? '' : (l.price_cents / 100).toFixed(2).replace('.', ',');
+  // vorhandene Fotos (Pfade) und neue Fotos (Blobs)
+  const fotos = l.photo_paths.map((p) => ({ path: p }));
+  const entfernt = [];
+
+  render(`
+    <section class="formular">
+      <h1>${id ? 'Inserat bearbeiten' : 'Material inserieren'}</h1>
+      <form id="inserat" novalidate>
+        <fieldset>
+          <legend>Fotos (bis zu 5)</legend>
+          <p class="hinweis">Am besten mit Etikett oder Packung im Bild. Standortdaten werden beim Hochladen entfernt.
+            Achte darauf, dass keine Personen oder Adressen zu sehen sind.</p>
+          <div id="fotoliste" class="fotoliste"></div>
+          <label class="btn btn-ghost" for="fotoInput">📷 Foto hinzufügen</label>
+          <input id="fotoInput" type="file" accept="image/*" multiple hidden>
+          <button type="button" class="btn btn-ghost" id="kiBtn" hidden>✨ Daten aus dem ersten Foto erkennen</button>
+          <p id="kiStatus" class="hinweis" aria-live="polite"></p>
+        </fieldset>
+        <label>Titel *<input name="title" required minlength="3" maxlength="120" value="${esc(l.title)}" placeholder="z. B. Bodenfliesen 60x60 grau matt"></label>
+        <div class="zwei">
+          <label>Kategorie *<select name="category" required>${optionen(KATEGORIEN, l.category, 'Bitte wählen')}</select></label>
+          <label>Hersteller<input name="manufacturer" maxlength="80" value="${esc(l.manufacturer)}"></label>
+        </div>
+        <div class="zwei">
+          <label>Serie / Produktname<input name="series" maxlength="80" value="${esc(l.series)}"></label>
+          <label>Farbe / Farbton<input name="color" maxlength="80" value="${esc(l.color)}"></label>
+        </div>
+        <div class="zwei">
+          <label>Maße / Format<input name="dimensions" maxlength="80" value="${esc(l.dimensions)}" placeholder="z. B. 60 x 60 cm"></label>
+          <label>Menge *<input name="quantity" required maxlength="80" value="${esc(l.quantity)}" placeholder="z. B. 3 Pakete, 4,3 m²"></label>
+        </div>
+        <div class="zwei">
+          <label>Preis in €<input name="price" inputmode="decimal" value="${esc(preisText)}" placeholder="leer = auf Anfrage, 0 = verschenken"></label>
+          <label>Abhol-PLZ *<input name="plz" required inputmode="numeric" maxlength="5" value="${esc(l.plz)}"></label>
+        </div>
+        <label>Beschreibung<textarea name="description" maxlength="2000" rows="4" placeholder="Zustand, Charge, Abholzeiten …">${esc(l.description)}</textarea></label>
+        <fieldset class="radios">
+          <legend>Du verkaufst als</legend>
+          <label><input type="radio" name="seller_type" value="privat" ${l.seller_type === 'privat' ? 'checked' : ''}> Privatperson</label>
+          <label><input type="radio" name="seller_type" value="gewerblich" ${l.seller_type === 'gewerblich' ? 'checked' : ''}> Unternehmen</label>
+        </fieldset>
+        <label class="check"><input type="checkbox" name="erlaubt" required ${id ? 'checked' : ''}>
+          Das Material ist frei von verbotenen oder gefährlichen Stoffen (z. B. Asbest) und ich darf es verkaufen.</label>
+        <div class="aktionen">
+          <a class="btn btn-ghost" href="${id ? `#/inserat/${esc(id)}` : '#/'}">Abbrechen</a>
+          <button class="btn" type="submit">${id ? 'Speichern' : 'Veröffentlichen'}</button>
+        </div>
+      </form>
+    </section>`);
+
+  const liste = document.getElementById('fotoliste');
+  const kiBtn = document.getElementById('kiBtn');
+  const zeigeFotos = () => {
+    liste.innerHTML = fotos.map((f, i) => `
+      <figure><img src="${esc(f.path ? fotoUrl(f.path) : f.url)}" alt="Foto ${i + 1}">
+      <button type="button" class="weg" data-i="${i}" aria-label="Foto ${i + 1} entfernen">✕</button></figure>`).join('');
+    kiBtn.hidden = !fotos.some((f) => f.blob);
+  };
+  zeigeFotos();
+  liste.addEventListener('click', (e) => {
+    const i = e.target.dataset?.i;
+    if (i === undefined) return;
+    const [weg] = fotos.splice(Number(i), 1);
+    if (weg.path) entfernt.push(weg.path);
+    if (weg.url) URL.revokeObjectURL(weg.url);
+    zeigeFotos();
+  });
+
+  document.getElementById('fotoInput').addEventListener('change', async (e) => {
+    const dateien = [...(e.target.files || [])];
+    e.target.value = '';
+    for (const file of dateien) {
+      if (fotos.length >= 5) { toast('Maximal 5 Fotos.', 'error'); break; }
+      try {
+        const blob = await bildVerarbeiten(file);
+        fotos.push({ blob, url: URL.createObjectURL(blob), original: file });
+      } catch (err) { fehler(err, err.message); }
+    }
+    zeigeFotos();
+  });
+
+  kiBtn.addEventListener('click', async () => {
+    const erstes = fotos.find((f) => f.blob);
+    if (!erstes) return;
+    const status = document.getElementById('kiStatus');
+    busy(kiBtn, true);
+    status.textContent = 'Die KI sieht sich das Foto an …';
+    try {
+      const d = await erkenne(erstes.original || erstes.blob);
+      const form = document.getElementById('inserat');
+      for (const k of ['title', 'manufacturer', 'series', 'color', 'dimensions']) {
+        if (d[k] && !form.elements[k].value.trim()) form.elements[k].value = d[k];
+      }
+      if (d.category && !form.elements.category.value) form.elements.category.value = d.category;
+      status.textContent = `Erkannt (Sicherheit: ${d.confidence}). Bitte prüfe die Angaben.`;
+    } catch (err) {
+      status.textContent = err.message;
+    }
+    busy(kiBtn, false);
+  });
+
+  document.getElementById('inserat').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target;
+    const f = new FormData(form);
+    const wert = (k) => String(f.get(k) || '').trim();
+    if (!form.checkValidity()) { form.reportValidity(); return; }
+    const plz = wert('plz');
+    if (!plzGueltig(plz)) { toast('Die Postleitzahl braucht 4 oder 5 Ziffern.', 'error'); return; }
+    let price_cents = null;
+    if (wert('price') !== '') {
+      const zahl = Number(wert('price').replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      if (!Number.isFinite(zahl) || zahl < 0 || zahl > 100000) { toast('Bitte einen gültigen Preis eingeben.', 'error'); return; }
+      price_cents = Math.round(zahl * 100);
+    }
+    const btn = form.querySelector('[type=submit]');
+    busy(btn, true);
+    try {
+      const pfade = [];
+      for (const foto of fotos) {
+        if (foto.path) { pfade.push(foto.path); continue; }
+        const path = `${state.user.id}/${crypto.randomUUID()}.jpg`;
+        const { error } = await sb.storage.from('fotos').upload(path, foto.blob, { contentType: 'image/jpeg' });
+        if (error) throw error;
+        pfade.push(path);
+      }
+      const daten = {
+        title: wert('title'), category: wert('category'), manufacturer: wert('manufacturer') || null,
+        series: wert('series') || null, color: wert('color') || null, dimensions: wert('dimensions') || null,
+        quantity: wert('quantity'), price_cents, description: wert('description') || null, plz,
+        seller_type: wert('seller_type') || 'privat', photo_paths: pfade,
+      };
+      let ergebnis;
+      if (id) ergebnis = await sb.from('listings').update(daten).eq('id', id).select('id').single();
+      else ergebnis = await sb.from('listings').insert({ ...daten, user_id: state.user.id }).select('id').single();
+      if (ergebnis.error) throw ergebnis.error;
+      if (entfernt.length) await sb.storage.from('fotos').remove(entfernt);
+      merkePlz(plz);
+      toast(id ? 'Gespeichert.' : 'Dein Inserat ist online.');
+      location.hash = `#/inserat/${ergebnis.data.id}`;
+    } catch (err) {
+      fehler(err);
+      busy(btn, false);
+    }
+  });
+}
+
+async function seiteMeine() {
+  if (brauchtLogin()) return;
+  render('<h1>Meine Inserate</h1><div id="liste" class="raster"><p class="loading">Lädt …</p></div>');
+  const { data, error } = await sb.from('listings').select('*').eq('user_id', state.user.id).order('created_at', { ascending: false });
+  const box = document.getElementById('liste');
+  if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; return; }
+  box.innerHTML = data.length ? data.map(inseratKarte).join('')
+    : '<div class="leer"><p>Du hast noch nichts inseriert.</p><a class="btn" href="#/neu">Erstes Inserat erstellen</a></div>';
+}
+
+async function seiteSuchauftraege() {
+  if (brauchtLogin()) return;
+  render(`
+    <div class="liste-kopf"><h1>Suchaufträge</h1><button class="btn" id="neuSuche">+ Neuer Suchauftrag</button></div>
+    <h2>Treffer</h2><div id="treffer" class="raster"><p class="loading">Lädt …</p></div>
+    <h2>Deine Suchaufträge</h2><div id="suchen"><p class="loading">Lädt …</p></div>`);
+  document.getElementById('neuSuche').onclick = () => sucheSpeichernDialog();
+
+  const [{ data: treffer }, { data: suchen }] = await Promise.all([
+    sb.from('notifications').select('id, read, created_at, listings(*)').order('created_at', { ascending: false }).limit(60),
+    sb.from('searches').select('*').order('created_at', { ascending: false }),
+  ]);
+  const tBox = document.getElementById('treffer');
+  const sBox = document.getElementById('suchen');
+  if (!tBox) return;
+  const gueltig = (treffer || []).filter((t) => t.listings);
+  tBox.innerHTML = gueltig.length
+    ? gueltig.map((t) => `<div class="treffer${t.read ? '' : ' neu'}">${!t.read ? '<span class="neu-label">Neu</span>' : ''}${inseratKarte(t.listings)}</div>`).join('')
+    : '<p class="leer">Noch keine Treffer. Wir melden uns, sobald jemand passendes Material einstellt.</p>';
+  const umkreisLabel = (v) => UMKREIS.find((u) => u.value === v)?.label || v;
+  sBox.innerHTML = (suchen || []).length ? `<ul class="suchliste">${suchen.map((s) => `
+      <li>
+        <div><b>${esc(s.query)}</b><span class="meta">${esc(s.category || 'Alle Kategorien')} · PLZ ${esc(s.plz)} · ${esc(umkreisLabel(s.scope))}</span></div>
+        <div class="aktionen">
+          <a class="btn btn-ghost btn-small" href="#/?q=${encodeURIComponent(s.query)}&plz=${esc(s.plz)}&umkreis=${esc(s.scope)}${s.category ? `&kat=${encodeURIComponent(s.category)}` : ''}">Jetzt suchen</a>
+          <label class="schalter"><input type="checkbox" data-aktiv="${esc(s.id)}" ${s.active ? 'checked' : ''}> aktiv</label>
+          <button class="btn btn-ghost btn-small" data-weg="${esc(s.id)}">Löschen</button>
+        </div>
+      </li>`).join('')}</ul>`
+    : '<p class="leer">Du hast noch keinen Suchauftrag.</p>';
+
+  sBox.addEventListener('change', async (e) => {
+    const sid = e.target.dataset.aktiv;
+    if (!sid) return;
+    const { error } = await sb.from('searches').update({ active: e.target.checked }).eq('id', sid);
+    if (error) fehler(error); else toast(e.target.checked ? 'Suchauftrag aktiv.' : 'Suchauftrag pausiert.');
+  });
+  sBox.addEventListener('click', async (e) => {
+    const sid = e.target.dataset.weg;
+    if (!sid || !confirm('Suchauftrag löschen?')) return;
+    const { error } = await sb.from('searches').delete().eq('id', sid);
+    if (error) return fehler(error);
+    router();
+  });
+
+  if (gueltig.some((t) => !t.read)) {
+    await sb.from('notifications').update({ read: true }).eq('read', false);
+    state.unread = 0;
+    renderNav();
+  }
+}
+
+async function seiteNachrichten() {
+  if (brauchtLogin()) return;
+  render('<h1>Nachrichten</h1><div id="chats"><p class="loading">Lädt …</p></div>');
+  const { data, error } = await sb.from('conversations')
+    .select('id, last_message_at, buyer_id, seller_id, listings(title, photo_paths), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
+    .order('last_message_at', { ascending: false });
+  const box = document.getElementById('chats');
+  if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; console.error(error); return; }
+  box.innerHTML = data.length ? `<ul class="chatliste">${data.map((c) => {
+    const ichKaufe = c.buyer_id === state.user.id;
+    const partner = ichKaufe ? c.seller?.display_name : c.buyer?.display_name;
+    const bild = c.listings?.photo_paths?.[0] ? `<img src="${esc(fotoUrl(c.listings.photo_paths[0]))}" alt="">` : '<span class="kein-bild klein"></span>';
+    return `<li><a href="#/chat/${esc(c.id)}">${bild}<span><b>${esc(c.listings?.title || 'Inserat')}</b>
+      <span class="meta">${ichKaufe ? 'Anbieter' : 'Interessent'}: ${esc(partner || 'Nutzer')} · ${esc(fmtZeit(c.last_message_at))}</span></span></a></li>`;
+  }).join('')}</ul>` : '<p class="leer">Noch keine Nachrichten. Schreib einem Anbieter direkt im Inserat.</p>';
+}
+
+async function seiteChat(id) {
+  if (brauchtLogin()) return;
+  const { data: c, error } = await sb.from('conversations')
+    .select('id, listing_id, buyer_id, seller_id, listings(title), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
+    .eq('id', id).maybeSingle();
+  if (error || !c) { render('<p class="leer">Diesen Chat gibt es nicht.</p>'); return; }
+  const partner = c.buyer_id === state.user.id ? c.seller?.display_name : c.buyer?.display_name;
+
+  render(`
+    <section class="chat">
+      <div class="chat-kopf">
+        <a href="#/nachrichten" class="zurueck">← Alle Nachrichten</a>
+        <h1>${esc(partner || 'Nutzer')}</h1>
+        <a href="#/inserat/${esc(c.listing_id)}" class="meta">zu: ${esc(c.listings?.title || 'Inserat')}</a>
+      </div>
+      <p class="hinweis">Teile deine genaue Adresse erst, wenn ihr euch einig seid. Bezahle nie im Voraus an Unbekannte.</p>
+      <ol id="verlauf" class="verlauf"><li class="loading">Lädt …</li></ol>
+      <form id="senden" class="senden">
+        <label class="sr" for="text">Nachricht</label>
+        <textarea id="text" name="text" rows="2" maxlength="2000" required placeholder="Nachricht schreiben …"></textarea>
+        <button class="btn" type="submit">Senden</button>
+      </form>
+    </section>`);
+
+  const verlauf = document.getElementById('verlauf');
+  const gezeigt = new Set();
+  const zeige = (m) => {
+    if (gezeigt.has(m.id)) return;
+    gezeigt.add(m.id);
+    verlauf.querySelector('.loading')?.remove();
+    verlauf.querySelector('.leer')?.remove();
+    const li = document.createElement('li');
+    li.className = m.sender_id === state.user.id ? 'ich' : 'du';
+    li.innerHTML = `<p>${esc(m.body)}</p><time>${esc(fmtZeit(m.created_at))}</time>`;
+    verlauf.appendChild(li);
+    li.scrollIntoView({ block: 'end' });
+  };
+
+  const { data: msgs } = await sb.from('messages').select('*').eq('conversation_id', id).order('created_at');
+  verlauf.innerHTML = msgs?.length ? '' : '<li class="leer">Schreib die erste Nachricht.</li>';
+  (msgs || []).forEach(zeige);
+
+  const ch = sb.channel(`chat-${id}`)
+    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${id}` },
+      (payload) => zeige(payload.new))
+    .subscribe();
+  aufraeumen = () => sb.removeChannel(ch);
+
+  const form = document.getElementById('senden');
+  const text = document.getElementById('text');
+  text.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = text.value.trim();
+    if (!body) return;
+    const btn = form.querySelector('button');
+    busy(btn, true);
+    const { data, error: err } = await sb.from('messages')
+      .insert({ conversation_id: id, sender_id: state.user.id, body }).select('*').single();
+    busy(btn, false);
+    if (err) return fehler(err);
+    text.value = '';
+    zeige(data);
+    text.focus();
+  });
+}
+
+function seiteLogin() {
+  if (state.user && !state.recovery) { location.hash = '#/'; return; }
+  if (state.recovery) {
+    render(`
+      <section class="formular schmal">
+        <h1>Neues Passwort festlegen</h1>
+        <form id="neuesPw">
+          <label>Neues Passwort<input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
+          <button class="btn" type="submit">Speichern</button>
+        </form>
+      </section>`);
+    document.getElementById('neuesPw').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = e.target.querySelector('button');
+      busy(btn, true);
+      const { error } = await sb.auth.updateUser({ password: new FormData(e.target).get('pw') });
+      busy(btn, false);
+      if (error) return fehler(error);
+      state.recovery = false;
+      toast('Passwort geändert.');
+      location.hash = '#/';
+    });
+    return;
+  }
+
+  render(`
+    <section class="formular schmal">
+      <div class="tabs" role="tablist">
+        <button role="tab" aria-selected="true" data-tab="login">Anmelden</button>
+        <button role="tab" aria-selected="false" data-tab="registrieren">Registrieren</button>
+      </div>
+      <form id="login">
+        <label>E-Mail<input name="email" type="email" required autocomplete="email"></label>
+        <label>Passwort<input name="pw" type="password" required autocomplete="current-password"></label>
+        <button class="btn" type="submit">Anmelden</button>
+        <button class="link" type="button" id="vergessen">Passwort vergessen?</button>
+      </form>
+      <form id="registrieren" hidden>
+        <label>Anzeigename<input name="name" required maxlength="40" placeholder="z. B. Dominik aus Wien"></label>
+        <label>E-Mail<input name="email" type="email" required autocomplete="email"></label>
+        <label>Passwort (mind. 8 Zeichen)<input name="pw" type="password" required minlength="8" autocomplete="new-password"></label>
+        <label class="check"><input type="checkbox" required> Ich bin mindestens 18 Jahre alt und akzeptiere die
+          <a href="#/agb" target="_blank">Nutzungsbedingungen</a>. Die <a href="#/datenschutz" target="_blank">Datenschutzerklärung</a> habe ich gelesen.</label>
+        <button class="btn" type="submit">Konto erstellen</button>
+      </form>
+    </section>`);
+
+  const tabs = app.querySelectorAll('[data-tab]');
+  tabs.forEach((t) => t.addEventListener('click', () => {
+    tabs.forEach((x) => x.setAttribute('aria-selected', String(x === t)));
+    document.getElementById('login').hidden = t.dataset.tab !== 'login';
+    document.getElementById('registrieren').hidden = t.dataset.tab !== 'registrieren';
+  }));
+
+  const redirect = location.origin + location.pathname;
+
+  document.getElementById('login').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = e.target.querySelector('[type=submit]');
+    busy(btn, true);
+    const { error } = await sb.auth.signInWithPassword({ email: String(f.get('email')).trim(), password: String(f.get('pw')) });
+    busy(btn, false);
+    if (error) return fehler(error);
+    toast('Willkommen zurück!');
+    location.hash = sessionStorage.getItem('nach_login') || '#/';
+    sessionStorage.removeItem('nach_login');
+  });
+
+  document.getElementById('vergessen').addEventListener('click', async () => {
+    const email = document.querySelector('#login [name=email]').value.trim();
+    if (!email) { toast('Trag zuerst deine E-Mail-Adresse ein.', 'error'); return; }
+    const { error } = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirect });
+    if (error) return fehler(error);
+    toast('Falls es ein Konto gibt, ist ein Link zum Zurücksetzen unterwegs.');
+  });
+
+  document.getElementById('registrieren').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const btn = e.target.querySelector('[type=submit]');
+    busy(btn, true);
+    const { data, error } = await sb.auth.signUp({
+      email: String(f.get('email')).trim(),
+      password: String(f.get('pw')),
+      options: { data: { display_name: String(f.get('name')).trim() }, emailRedirectTo: redirect },
+    });
+    busy(btn, false);
+    if (error) return fehler(error);
+    if (data.session) { toast('Konto erstellt. Willkommen!'); location.hash = '#/'; return; }
+    render(`<section class="formular schmal"><h1>Fast geschafft!</h1>
+      <p>Wir haben dir eine E-Mail geschickt. Klick auf den Link darin, um dein Konto zu bestätigen.</p></section>`);
+  });
+}
+
+async function seiteKonto() {
+  if (brauchtLogin()) return;
+  render(`
+    <section class="formular schmal">
+      <h1>Dein Konto</h1>
+      <p class="meta">Angemeldet als ${esc(state.user.email)}</p>
+      <form id="profil">
+        <label>Anzeigename<input name="name" required maxlength="40" value="${esc(state.profile?.display_name || '')}"></label>
+        <button class="btn" type="submit">Speichern</button>
+      </form>
+      <h2>Deine Daten</h2>
+      <p>Du kannst jederzeit eine Kopie aller Daten herunterladen, die wir über dich speichern, oder dein Konto vollständig löschen.</p>
+      <div class="aktionen">
+        <button class="btn btn-ghost" id="export">Meine Daten herunterladen</button>
+        <button class="btn btn-ghost" id="abmelden">Abmelden</button>
+      </div>
+      <div class="gefahr">
+        <h2>Konto löschen</h2>
+        <p>Löscht dein Konto, alle Inserate, Fotos, Suchaufträge und Nachrichten endgültig.</p>
+        <button class="btn btn-danger" id="loeschen">Konto endgültig löschen</button>
+      </div>
+    </section>`);
+
+  document.getElementById('profil').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = String(new FormData(e.target).get('name')).trim();
+    const { error } = await sb.from('profiles').update({ display_name: name }).eq('id', state.user.id);
+    if (error) return fehler(error);
+    state.profile = { ...state.profile, display_name: name };
+    toast('Gespeichert.');
+  });
+
+  document.getElementById('export').addEventListener('click', async () => {
+    const [profil, inserate, suchen, treffer, chats, nachrichten] = await Promise.all([
+      sb.from('profiles').select('*').eq('id', state.user.id).single(),
+      sb.from('listings').select('*').eq('user_id', state.user.id),
+      sb.from('searches').select('*'),
+      sb.from('notifications').select('*'),
+      sb.from('conversations').select('*'),
+      sb.from('messages').select('*'),
+    ]);
+    const daten = {
+      exportiert_am: new Date().toISOString(),
+      konto: { id: state.user.id, email: state.user.email, erstellt: state.user.created_at },
+      profil: profil.data, inserate: inserate.data, suchauftraege: suchen.data,
+      treffer: treffer.data, chats: chats.data, nachrichten: nachrichten.data,
+    };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(daten, null, 2)], { type: 'application/json' }));
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'nachkauf-finder-meine-daten.json' });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  document.getElementById('abmelden').addEventListener('click', async () => {
+    await sb.auth.signOut();
+    location.hash = '#/';
+  });
+
+  document.getElementById('loeschen').addEventListener('click', async () => {
+    const eingabe = prompt('Zum Bestätigen bitte LÖSCHEN eintippen:');
+    if (eingabe?.trim().toUpperCase() !== 'LÖSCHEN') return;
+    const btn = document.getElementById('loeschen');
+    busy(btn, true);
+    try {
+      const { data: meine } = await sb.from('listings').select('photo_paths').eq('user_id', state.user.id);
+      const pfade = (meine || []).flatMap((l) => l.photo_paths);
+      if (pfade.length) await sb.storage.from('fotos').remove(pfade);
+      const { error } = await sb.rpc('delete_my_account');
+      if (error) throw error;
+      await sb.auth.signOut();
+      toast('Dein Konto wurde gelöscht.');
+      location.hash = '#/';
+    } catch (err) { fehler(err); busy(btn, false); }
+  });
+}
+
+/* ---------- Router ---------- */
+
+let aufraeumen = null;
+
+const routen = [
+  [/^#\/?(\?.*)?$/, seiteStart],
+  [/^#\/inserat\/([\w-]+)$/, seiteInserat],
+  [/^#\/neu$/, () => seiteFormular(null)],
+  [/^#\/bearbeiten\/([\w-]+)$/, seiteFormular],
+  [/^#\/meine$/, seiteMeine],
+  [/^#\/suchauftraege$/, seiteSuchauftraege],
+  [/^#\/nachrichten$/, seiteNachrichten],
+  [/^#\/chat\/([\w-]+)$/, seiteChat],
+  [/^#\/login$/, seiteLogin],
+  [/^#\/konto$/, seiteKonto],
+  [/^#\/impressum$/, () => render(renderImpressum())],
+  [/^#\/datenschutz$/, () => render(renderDatenschutz())],
+  [/^#\/agb$/, () => render(renderAgb())],
+];
+
+async function router() {
+  if (aufraeumen) { aufraeumen(); aufraeumen = null; }
+  if (modal.open) modal.close();
+  const hash = location.hash || '#/';
+  renderNav();
+  for (const [muster, seite] of routen) {
+    const m = hash.match(muster);
+    if (m) {
+      try { await seite(m[1]); } catch (err) { console.error(err); render('<p class="leer">Da ist etwas schiefgelaufen. Bitte lade die Seite neu.</p>'); }
+      return;
+    }
+  }
+  render('<p class="leer">Diese Seite gibt es nicht. <a href="#/">Zur Startseite</a></p>');
+}
+
+async function setzeUser(session) {
+  state.user = session?.user || null;
+  if (state.user) {
+    const { data } = await sb.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
+    state.profile = data;
+  } else state.profile = null;
+  await ladeUnread();
+  abonniereTreffer();
+}
+
+(async () => {
+  // Links aus Bestätigungs- und Passwort-Mails bringen Tokens in der URL mit.
+  const istRecovery = /type=recovery/.test(location.hash);
+  const hatTokens = /access_token|error_description/.test(location.hash);
+  const linkFehler = /error_description/.test(location.hash);
+  let gestartet = false;
+
+  sb.auth.onAuthStateChange((event, s) => {
+    setTimeout(async () => {
+      if (event === 'PASSWORD_RECOVERY') state.recovery = true;
+      if (!gestartet) return;
+      if (event === 'PASSWORD_RECOVERY') { await setzeUser(s); location.hash = '#/login'; router(); return; }
+      if (event === 'SIGNED_IN' || event === 'SIGNED_OUT' || event === 'USER_UPDATED') {
+        const vorher = state.user?.id;
+        await setzeUser(s);
+        if (vorher !== state.user?.id) router();
+      }
+    }, 0);
+  });
+
+  const { data: { session } } = await sb.auth.getSession();
+  if (istRecovery) state.recovery = true;
+  await setzeUser(session);
+  if (hatTokens || istRecovery) {
+    if (linkFehler) toast('Der Link ist abgelaufen oder ungültig.', 'error');
+    else if (!state.recovery && state.user) toast('E-Mail bestätigt. Willkommen!');
+    history.replaceState(null, '', location.pathname + (state.recovery ? '#/login' : '#/'));
+  }
+  gestartet = true;
+  window.addEventListener('hashchange', router);
+  router();
+})();
