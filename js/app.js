@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=3';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=3';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=4';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=4';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -873,7 +873,7 @@ async function seiteKonto() {
       treffer: treffer.data, chats: chats.data, nachrichten: nachrichten.data,
     };
     const url = URL.createObjectURL(new Blob([JSON.stringify(daten, null, 2)], { type: 'application/json' }));
-    const a = Object.assign(document.createElement('a'), { href: url, download: 'nachkauf-finder-meine-daten.json' });
+    const a = Object.assign(document.createElement('a'), { href: url, download: 'resterl-meine-daten.json' });
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   });

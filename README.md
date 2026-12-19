@@ -1,4 +1,4 @@
-# Nachkauf-Finder
+# Resterl
 
 Marktplatz für Baumaterial-Reste: Finde genau die Fliese, den Farbton oder den Boden, den du schon verbaut hast.
 

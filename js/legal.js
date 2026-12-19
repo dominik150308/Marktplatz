@@ -1,4 +1,4 @@
-import { BETREIBER as B } from './config.js?v=3';
+import { BETREIBER as B } from './config.js?v=4';
 
 // VORLAGEN – vor dem öffentlichen Start ausfüllen und von einer Fachperson
 // (z. B. WKO-Gründerservice, Anwalt) prüfen lassen. Keine Rechtsberatung.
@@ -27,7 +27,7 @@ export function renderImpressum() {
 export function renderDatenschutz() {
   return `<article class="text">
     <h1>Datenschutzerklärung</h1>
-    <p>Wir speichern nur, was der Nachkauf-Finder zum Funktionieren braucht. Hier steht, welche Daten das sind,
+    <p>Wir speichern nur, was Resterl zum Funktionieren braucht. Hier steht, welche Daten das sind,
       wofür wir sie verwenden und welche Rechte du hast.</p>
 
     <h2>1. Verantwortlich</h2>
@@ -77,8 +77,8 @@ export function renderDatenschutz() {
 export function renderAgb() {
   return `<article class="text">
     <h1>Nutzungsbedingungen</h1>
-    <h2>1. Was der Nachkauf-Finder ist</h2>
-    <p>Der Nachkauf-Finder ist eine Plattform, auf der Nutzer Baumaterial-Reste anbieten und suchen. Kaufverträge
+    <h2>1. Was Resterl ist</h2>
+    <p>Resterl ist eine Plattform, auf der Nutzer Baumaterial-Reste anbieten und suchen. Kaufverträge
       kommen ausschließlich zwischen Käufer und Verkäufer zustande. Wir sind nicht Vertragspartner, wickeln keine
       Zahlungen ab und übernehmen keine Lieferung.</p>
     <h2>2. Wer mitmachen darf</h2>
