@@ -1,4 +1,4 @@
-import { BETREIBER as B } from './config.js?v=12';
+import { BETREIBER as B } from './config.js?v=13';
 
 // VORLAGEN – vor dem öffentlichen Start ausfüllen und von einer Fachperson
 // (z. B. WKO-Gründerservice, Anwalt) prüfen lassen. Keine Rechtsberatung.
@@ -53,21 +53,22 @@ export function renderDatenschutz() {
     <h2>4. Dienstleister</h2>
     <ul>
       <li><b>Supabase</b> (Datenbank, Anmeldung, Fotospeicher), Server in Frankfurt am Main (EU). Auftragsverarbeitungsvertrag liegt vor.</li>
-      <li><b>GitHub Pages</b> (Bereitstellung der Website), GitHub Inc., USA. Beim Aufruf werden technische Zugriffsdaten verarbeitet.
+      <li><b>Netlify</b> (Bereitstellung der Website), Netlify Inc., USA. Beim Aufruf werden technische Zugriffsdaten verarbeitet.
         Grundlage für die Übermittlung: EU-US Data Privacy Framework bzw. Standardvertragsklauseln.</li>
-      <li><b>Anthropic</b> (KI-Erkennung von Fotos, nur wenn du die Erkennung startest), Anthropic PBC, USA. Das Foto wird zur Auswertung
-        übermittelt und nicht zum Training verwendet. Grundlage: Standardvertragsklauseln.</li>
     </ul>
 
-    <h2>5. Cookies und lokaler Speicher</h2>
-    <p>Wir verwenden keine Tracking- oder Werbe-Cookies. Im Speicher deines Browsers liegen nur deine Anmeldung und
-      die zuletzt verwendete Postleitzahl. Das ist für die Funktion nötig (§ 165 Abs. 3 TKG 2021).</p>
+    <h2>5. Foto-Erkennung</h2>
+    <p>Die automatische Erkennung von Hersteller, Format und Farbe läuft direkt in deinem Browser. Das Foto verlässt dafür dein Gerät nicht.</p>
 
-    <h2>6. Wie lange wir speichern</h2>
+    <h2>6. Cookies und lokaler Speicher</h2>
+    <p>Wir verwenden keine Tracking- oder Werbe-Cookies. Im Speicher deines Browsers liegen nur deine Anmeldung und
+      die zuletzt verwendete Postleitzahl und deine Merkliste. Das ist für die Funktion nötig (§ 165 Abs. 3 TKG 2021).</p>
+
+    <h2>7. Wie lange wir speichern</h2>
     <p>Solange dein Konto besteht. Wenn du dein Konto löschst, werden alle Daten, Inserate, Fotos, Suchaufträge
       und Nachrichten sofort gelöscht. Meldungen zu Inseraten löschen wir, sobald sie bearbeitet und nicht mehr nötig sind.</p>
 
-    <h2>7. Deine Rechte</h2>
+    <h2>8. Deine Rechte</h2>
     <p>Du hast das Recht auf Auskunft, Berichtigung, Löschung, Einschränkung, Datenübertragbarkeit und Widerspruch.
       Datenexport und Kontolöschung findest du direkt unter <a href="#/konto">Konto</a>. Für alles andere schreib an ${esc(B.email)}.
       Du kannst dich außerdem bei der österreichischen Datenschutzbehörde beschweren (dsb.gv.at).</p>

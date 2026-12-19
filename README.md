@@ -6,7 +6,7 @@ Marktplatz für Baumaterial-Reste: Finde genau die Fliese, den Farbton oder den 
 
 - Konto mit E-Mail und Passwort (inkl. Passwort zurücksetzen)
 - Inserate mit bis zu 5 Fotos (Standortdaten werden im Browser entfernt)
-- KI-Erkennung von Fotos (Claude API) beim Inserieren und für die Foto-Suche
+- Kostenlose Foto-Erkennung direkt im Browser (Texterkennung mit Tesseract.js + Farberkennung): liest Hersteller, Format und Menge von Etiketten. Optional: Claude-API über die Edge Function, falls `ANTHROPIC_API_KEY` gesetzt ist
 - Suche nach Begriff, Kategorie und Umkreis (über die Postleitzahl, ohne Standort-Tracking)
 - Suchaufträge mit automatischen Treffern in Echtzeit
 - Chat zwischen Käufer und Verkäufer in Echtzeit

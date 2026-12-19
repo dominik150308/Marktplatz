@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=12';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=12';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=13';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=13';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -301,7 +301,7 @@ async function seiteStart() {
       <div class="foto-suche">
         <label class="foto-btn" for="fotoSuche">Mit Foto suchen</label>
         <input id="fotoSuche" type="file" accept="image/*" hidden>
-        <span>Foto von Fliese, Etikett oder Packung – das Produkt wird erkannt.</span>
+        <span>Foto vom Etikett oder Karton – Hersteller und Format werden gelesen.</span>
       </div>
     </section>
     <nav class="kategorien" aria-label="Kategorien">
@@ -311,7 +311,7 @@ async function seiteStart() {
     ${!q && !kat ? `<section class="so-gehts" aria-labelledby="so-gehts-titel">
       <h2 id="so-gehts-titel">So funktioniert Resterl</h2>
       <ol>
-        <li><b>Foto machen</b><span>Fotografiere deine Fliese, Farbdose oder Packung. Hersteller und Serie werden automatisch erkannt.</span></li>
+        <li><b>Foto machen</b><span>Fotografiere Etikett oder Karton. Hersteller, Format und Farbe werden automatisch gelesen – kostenlos, direkt auf deinem Gerät.</span></li>
         <li><b>Suchen oder inserieren</b><span>Finde genau dein Material nach – oder stell deine Reste kostenlos online.</span></li>
         <li><b>Benachrichtigt werden</b><span>Nichts dabei? Speichere einen Suchauftrag und wir melden uns, sobald es auftaucht.</span></li>
       </ol>
@@ -353,13 +353,17 @@ async function seiteStart() {
   document.getElementById('fotoSuche').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (!state.user) { toast('Für die Foto-Suche bitte anmelden.', 'error'); brauchtLogin(); return; }
     const label = document.querySelector('label[for="fotoSuche"]');
     label.textContent = 'Foto wird erkannt …';
     label.classList.add('laedt');
     try {
-      const daten = await erkenne(file);
-      const begriffe = [daten.manufacturer, daten.series, daten.color, daten.dimensions].filter(Boolean).join(' ') || daten.title;
+      const daten = await erkenne(file, (txt) => { label.textContent = txt; });
+      if (daten.lokal && !daten.manufacturer && !daten.dimensions) {
+        throw new Error('Auf dem Foto wurde kein lesbares Etikett gefunden. Fotografiere am besten Karton oder Etikett mit Hersteller und Format.');
+      }
+      const begriffe = daten.lokal
+        ? [daten.manufacturer, daten.dimensions].filter(Boolean).join(' ')
+        : ([daten.manufacturer, daten.series, daten.color, daten.dimensions].filter(Boolean).join(' ') || daten.title);
       const neu = new URLSearchParams({ q: begriffe });
       if (daten.category && daten.category !== 'Sonstiges') neu.set('kat', daten.category);
       const plzWert = document.getElementById('plz').value.trim();
@@ -408,31 +412,37 @@ async function seiteStart() {
   if (zahl) zahl.textContent = ` (${liste.length})`;
 }
 
-async function erkenne(file) {
+const STATUS_TEXT = {
+  'loading tesseract core': 'Texterkennung wird geladen (nur beim ersten Mal) …',
+  'initializing tesseract': 'Texterkennung wird gestartet …',
+  'loading language traineddata': 'Sprachdaten werden geladen …',
+  'initializing api': 'Texterkennung wird gestartet …',
+  'recognizing text': 'Text auf dem Foto wird gelesen …',
+};
+
+// Erst den Server fragen (falls dort eine KI eingerichtet ist), sonst kostenlos im Browser erkennen.
+async function erkenne(file, onStatus = () => {}) {
   const blob = await bildVerarbeiten(file, 1024, 0.8);
-  const image = await blobZuBase64(blob);
   const { data: { session } } = await sb.auth.getSession();
-  if (!session) throw new Error('Bitte melde dich an, um die Foto-Erkennung zu nutzen.');
-  // Eigene Anfrage mit Zeitlimit, damit nie endlos geladen wird
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 30000);
-  let res;
-  try {
-    res = await fetch(`${SUPABASE_URL}/functions/v1/erkennen`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY },
-      body: JSON.stringify({ image, mediaType: 'image/jpeg' }),
-      signal: ctrl.signal,
-    });
-  } catch (err) {
-    throw new Error(err.name === 'AbortError'
-      ? 'Die Erkennung hat zu lange gedauert. Bitte versuch es noch einmal oder trag die Daten von Hand ein.'
-      : 'Keine Verbindung zur Foto-Erkennung. Bitte prüfe dein Internet und versuch es noch einmal.');
-  } finally { clearTimeout(timer); }
-  let data = null;
-  try { data = await res.json(); } catch { /* keine JSON-Antwort */ }
-  if (!res.ok) throw new Error(data?.error || 'Die Erkennung hat nicht geklappt. Bitte trag die Daten von Hand ein.');
-  return data;
+  if (session) {
+    onStatus('Foto wird erkannt …');
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 20000);
+    try {
+      const res = await fetch(`${SUPABASE_URL}/functions/v1/erkennen`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY },
+        body: JSON.stringify({ image: await blobZuBase64(blob), mediaType: 'image/jpeg' }),
+        signal: ctrl.signal,
+      });
+      if (res.ok) return await res.json();
+    } catch { /* Server-KI nicht erreichbar – weiter mit der Browser-Erkennung */ } finally { clearTimeout(timer); }
+  }
+  const { lokalErkennen } = await import('./ocr.js?v=13');
+  return lokalErkennen(blob, (status, prog) => {
+    const text = STATUS_TEXT[status];
+    if (text) onStatus(prog && status === 'recognizing text' ? `${text} ${Math.round(prog * 100)} %` : text);
+  });
 }
 
 function sucheSpeichernDialog(vorlage = {}) {
@@ -706,15 +716,20 @@ async function seiteFormular(id) {
     if (!erstes) return;
     const status = document.getElementById('kiStatus');
     busy(kiBtn, true);
-    status.textContent = 'Die KI sieht sich das Foto an …';
+    status.textContent = 'Foto wird erkannt …';
     try {
-      const d = await erkenne(erstes.original || erstes.blob);
+      const d = await erkenne(erstes.original || erstes.blob, (txt) => { status.textContent = txt; });
       const form = document.getElementById('inserat');
       for (const k of ['title', 'manufacturer', 'series', 'color', 'dimensions']) {
         if (d[k] && !form.elements[k].value.trim()) form.elements[k].value = d[k];
       }
-      if (d.category && !form.elements.category.value) form.elements.category.value = d.category;
-      status.textContent = `Erkannt (Sicherheit: ${d.confidence}). Bitte prüfe die Angaben.`;
+      if (d.category && !form.elements.category.value && (!d.lokal || d.category !== 'Sonstiges')) form.elements.category.value = d.category;
+      if (d.menge && !form.elements.quantity.value.trim()) form.elements.quantity.value = d.menge;
+      status.textContent = d.lokal
+        ? (d.manufacturer || d.dimensions
+          ? 'Vom Etikett übernommen. Bitte prüfe und ergänze die Angaben.'
+          : 'Kein lesbares Etikett gefunden – nur die Farbe wurde übernommen. Bitte trag die übrigen Angaben von Hand ein.')
+        : `Erkannt (Sicherheit: ${d.confidence}). Bitte prüfe die Angaben.`;
     } catch (err) {
       status.textContent = err.message;
     }
