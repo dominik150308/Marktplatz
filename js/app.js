@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=3';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=3';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
