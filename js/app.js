@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=10';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=10';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=11';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=11';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -283,7 +283,10 @@ async function seiteStart() {
 
   render(`
     <section class="suchband">
-      <h1>Baumaterial-Reste finden und verkaufen</h1>
+      <div class="suchband-text">
+        <h1>Baumaterial-Reste finden und verkaufen</h1>
+        <p>Fliesen, Böden, Farben und mehr – von Privat und Handwerk aus deiner Umgebung.</p>
+      </div>
       <form id="suche" class="suchleiste" role="search">
         <label class="sr" for="q">Suchbegriff</label>
         <input id="q" name="q" type="search" placeholder="Was suchst du? z. B. Marazzi Fliese grau" value="${esc(q)}">
@@ -305,10 +308,15 @@ async function seiteStart() {
       <a href="#/" class="${!kat ? 'aktiv' : ''}">${icon('alle')}<span>Alle</span></a>
       ${KATEGORIEN.map((k) => `<a href="#/?kat=${encodeURIComponent(k)}" class="${k === kat ? 'aktiv' : ''}">${icon(k)}<span>${esc(k)}</span></a>`).join('')}
     </nav>
-    ${!q && !kat ? `<aside class="banner">
-      <div><b>Reste im Keller?</b><span>Fliesen, Farbe oder Boden übrig – in 2 Minuten inseriert, kostenlos.</span></div>
-      <a class="btn" href="#/neu">Anzeige aufgeben</a>
-    </aside>` : ''}
+    ${!q && !kat ? `<section class="so-gehts" aria-labelledby="so-gehts-titel">
+      <h2 id="so-gehts-titel">So funktioniert Resterl</h2>
+      <ol>
+        <li><b>Foto machen</b><span>Fotografiere deine Fliese, Farbdose oder Packung. Hersteller und Serie werden automatisch erkannt.</span></li>
+        <li><b>Suchen oder inserieren</b><span>Finde genau dein Material nach – oder stell deine Reste kostenlos online.</span></li>
+        <li><b>Benachrichtigt werden</b><span>Nichts dabei? Speichere einen Suchauftrag und wir melden uns, sobald es auftaucht.</span></li>
+      </ol>
+      <a class="btn" href="#/neu">Kostenlos Anzeige aufgeben</a>
+    </section>` : ''}
     <section class="liste">
       <div class="liste-kopf">
         <h2>${q || kat ? `Ergebnisse${kat && !q ? ` in ${esc(kat)}` : ''}` : 'Neueste Anzeigen'}<span id="anzahl" class="anzahl-text"></span></h2>
@@ -379,10 +387,15 @@ async function seiteStart() {
   if (p.get('sort') === 'preis_ab') liste = [...liste].sort((a, b) => (b.price_cents ?? -1) - (a.price_cents ?? -1));
   if (!liste.length) {
     box.innerHTML = `<div class="leer">
-      <p><b>${q ? 'Dazu gibt es gerade kein Angebot.' : 'Noch keine Inserate.'}</b></p>
-      <p>${q ? 'Lass dich benachrichtigen, sobald jemand dieses Material einstellt.' : 'Stell deine Reste als Erste oder Erster ein.'}</p>
-      ${q ? '' : '<a class="btn" href="#/neu">Anzeige aufgeben</a>'}
+      <div class="leer-bild" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+      <p><b>${q ? 'Dazu gibt es gerade kein Angebot.' : kat ? `In „${esc(kat)}“ gibt es noch keine Anzeigen.` : 'Noch keine Anzeigen – sei die oder der Erste!'}</b></p>
+      <p>${q ? 'Lass dich benachrichtigen, sobald jemand dieses Material einstellt.' : 'Hast du Fliesen, Farbe oder Boden übrig? Stell sie in 2 Minuten online.'}</p>
+      <div class="aktionen mitte">${q ? '<button class="btn" id="leerSuchauftrag">Suchauftrag speichern</button>' : '<a class="btn" href="#/neu">Anzeige aufgeben</a>'}</div>
     </div>`;
+    document.getElementById('leerSuchauftrag')?.addEventListener('click', () => {
+      if (brauchtLogin()) return;
+      sucheSpeichernDialog({ query: q, category: kat, plz, scope: umkreis });
+    });
     return;
   }
   box.innerHTML = liste.map(inseratKarte).join('');
@@ -1023,7 +1036,9 @@ function seiteLogin() {
   }
 
   render(`
-    <section class="formular schmal">
+    <section class="formular schmal login">
+      <div class="login-kopf"><span class="logo-mark gross" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <h1>Willkommen bei Resterl</h1><p class="hinweis">Melde dich an, um Anzeigen aufzugeben, Suchaufträge zu speichern und Nachrichten zu schreiben.</p></div>
       <div class="tabs" role="tablist">
         <button role="tab" aria-selected="true" data-tab="login">Anmelden</button>
         <button role="tab" aria-selected="false" data-tab="registrieren">Registrieren</button>

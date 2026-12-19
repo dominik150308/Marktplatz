@@ -307,3 +307,76 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
 .gruende { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; font-size: .9rem; }
 .gruende li { padding: 8px 10px; background: #f7f8fa; border-radius: 6px; }
 .gruende p { margin: 4px 0 0; }
+
+/* ---------- Feinschliff ---------- */
+:root { --tinte: #1d2125; }
+body { background: #f4f5f7; }
+.topbar { box-shadow: 0 1px 0 rgba(16,24,40,.04), 0 2px 8px rgba(16,24,40,.04); border-bottom-color: #eceef1; }
+h1, h2 { letter-spacing: -.01em; }
+
+/* Suchband als farbige Bühne */
+.suchband { position: relative; overflow: hidden; padding: 28px 28px 22px; color: #fff; border-radius: 14px;
+  background:
+    linear-gradient(rgba(255,255,255,.07) 2px, transparent 2px) 0 0 / 44px 44px,
+    linear-gradient(90deg, rgba(255,255,255,.07) 2px, transparent 2px) 0 0 / 44px 44px,
+    linear-gradient(120deg, #f06419 0%, #f27a2c 55%, #f59a52 100%);
+  box-shadow: 0 8px 24px rgba(240,100,25,.18); }
+.suchband-text { margin-bottom: 18px; }
+.suchband h1 { font-size: clamp(1.4rem, 3vw, 1.9rem); margin: 0 0 6px; color: #fff; }
+.suchband-text p { margin: 0; color: rgba(255,255,255,.9); font-size: 1rem; }
+.suchleiste { background: #fff; padding: 8px; border-radius: 12px; box-shadow: 0 4px 16px rgba(0,0,0,.12); gap: 6px; }
+.suchleiste input, .suchleiste select { border-color: #e3e5e8; background: #fafbfc; }
+.btn-suchen { background: var(--tinte); border-color: var(--tinte); }
+.btn-suchen:hover { background: #000; border-color: #000; }
+.foto-suche { color: rgba(255,255,255,.92); }
+.foto-btn { background: rgba(255,255,255,.16); border-color: rgba(255,255,255,.5); color: #fff; }
+.foto-btn::before { filter: invert(1); }
+.foto-btn:hover { background: rgba(255,255,255,.26); border-color: #fff; }
+
+/* Kategorien */
+.kategorien { padding-top: 18px; }
+.kategorien a { box-shadow: none; border-color: #e6e8eb; transition: border-color .15s, transform .15s; }
+.kategorien a:hover { transform: translateY(-1px); }
+
+/* So funktioniert's */
+.so-gehts { margin-top: 18px; padding: 22px; background: #fff; border-radius: 14px; border: 1px solid #eceef1; }
+.so-gehts h2 { margin: 0 0 14px; }
+.so-gehts ol { list-style: none; counter-reset: schritt; display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; padding: 0; margin: 0 0 16px; }
+.so-gehts li { counter-increment: schritt; position: relative; padding: 14px 14px 14px 56px; background: #f8f9fa; border-radius: 10px; }
+.so-gehts li::before { content: counter(schritt); position: absolute; left: 14px; top: 14px; width: 30px; height: 30px; display: grid; place-items: center;
+  border-radius: 50%; background: var(--orange-hell); color: var(--orange-dunkel); font-weight: 800; }
+.so-gehts b { display: block; margin-bottom: 2px; }
+.so-gehts span { color: var(--grau); font-size: .9rem; }
+
+/* Karten */
+.karte { box-shadow: none; border: 1px solid #e6e8eb; transition: box-shadow .15s, border-color .15s; }
+.karte:hover { box-shadow: 0 6px 18px rgba(16,24,40,.08); border-color: #d9dce0; }
+.karte .preis { font-size: 1.15rem; }
+.karte h3 { font-weight: 500; }
+
+/* Leere Liste */
+.leer { border: 1px dashed #d5d9de; box-shadow: none; padding: 40px 20px; }
+.leer-bild { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 52px; height: 52px; margin: 0 auto 14px; }
+.leer-bild i { background: #ffd2b8; border-radius: 5px; }
+.leer-bild i:nth-child(2) { background: var(--orange); }
+.aktionen.mitte { justify-content: center; }
+
+/* Formulare als Abschnitte */
+.formular { border: 1px solid #eceef1; box-shadow: none; border-radius: 14px; }
+.formular fieldset { background: #f8f9fa; border-color: #eceef1; }
+.formular h1 { margin-bottom: 18px; }
+
+/* Login */
+.login-kopf { text-align: center; margin-bottom: 18px; }
+.login-kopf h1 { font-size: 1.35rem; margin: 10px 0 4px; }
+.logo-mark.gross { display: inline-grid; width: 40px; height: 40px; gap: 3px; }
+.logo-mark.gross i { border-radius: 5px; }
+
+/* Detail & Listen etwas ruhiger */
+.galerie, .detail-info, .suchliste li, .chatliste a, .admin-liste > li, .text, .verlauf { box-shadow: none; border: 1px solid #eceef1; }
+.detail-info { border-radius: 14px; }
+
+@media (max-width: 800px) {
+  .so-gehts ol { grid-template-columns: 1fr; }
+  .suchband { padding: 20px 14px 16px; border-radius: 12px; }
+}
