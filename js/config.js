@@ -28,7 +28,7 @@ export const UMKREIS = [
 export const BETREIBER = {
   name: 'Dominik Schriebl',
   adresse: '9400 Wolfsberg, Österreich',
-  email: 'help@resterl.at',
+  email: 'resterl.help@gmail.com',
   gewerbe: '',
   behoerde: '',
 };
