@@ -13,6 +13,9 @@ Marktplatz für Baumaterial-Reste: Finde genau die Fliese, den Farbton oder den 
 - Status: aktiv, reserviert, verkauft
 - Inserate melden (Meldeweg nach Digital Services Act)
 - Datenexport und Kontolöschung (DSGVO)
+- Anzeigen laufen nach 60 Tagen ab und lassen sich verlängern
+- Merkliste (im Browser gespeichert)
+- Admin-Bereich (`#/admin`): Meldungen prüfen, Anzeigen mit Begründung entfernen, Nutzer sperren
 - Vorlagen für Impressum, Datenschutzerklärung und Nutzungsbedingungen
 
 ## Aufbau
@@ -46,9 +49,15 @@ python3 -m http.server 8000
 
 Für Bestätigungs-Mails lokal zusätzlich `http://localhost:8000` als Redirect URL in Supabase eintragen.
 
-## Gemeldete Inserate ansehen
+## Admin
 
-Supabase → Table Editor → `reports`. Ein Inserat entfernst du dort in der Tabelle `listings`.
+Admins stehen in der Tabelle `admins` (Spalte `user_id`). Neuen Admin eintragen:
+
+```sql
+insert into public.admins (user_id) select id from auth.users where email = 'deine@mail.at';
+```
+
+Danach erscheint nach dem Neuladen der Menüpunkt „Admin“.
 
 ## Hinweis E-Mails
 

@@ -285,3 +285,25 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
   .kategorien a { width: 88px; padding: 10px 6px; font-size: .75rem; }
   #toast { bottom: 76px; }
 }
+
+/* Ablauf, Admin, Hinweise */
+.meine { display: flex; flex-direction: column; gap: 6px; }
+.meine.ist-abgelaufen .karte { opacity: .55; }
+.ablauf { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 6px; background: #fff; font-size: .8rem; color: var(--grau); box-shadow: var(--schatten); }
+.ablauf.bald { background: #fff7e6; color: #8a6100; }
+.ablauf.abgelaufen { background: #fdecec; color: var(--rot); font-weight: 600; }
+.ablauf .btn { padding: 4px 10px; font-size: .8rem; }
+.ablauf-info { width: 100%; margin: 0 0 4px; font-size: .87rem; color: var(--grau); }
+.ablauf-info.bald { color: #8a6100; font-weight: 600; }
+.ablauf-info .link-btn { margin-left: 8px; font-size: .87rem; }
+.warnung { padding: 12px 14px; border-radius: var(--radius); background: #fdecec; color: #8e1f1f; border: 1px solid #f3c6c6; }
+.moderation { list-style: none; padding: 0; margin: 0 0 8px; display: grid; gap: 8px; }
+.moderation li { padding: 10px 12px; border-radius: var(--radius); background: #f7f8fa; }
+.moderation p { margin: 4px 0 0; }
+.admin-liste { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.admin-liste > li { background: var(--karte); padding: 14px; border-radius: var(--radius); box-shadow: var(--schatten); }
+.admin-kopf { display: flex; gap: 12px; align-items: center; }
+.admin-kopf img { width: 60px; height: 60px; object-fit: cover; border-radius: 6px; }
+.gruende { list-style: none; padding: 0; margin: 10px 0 0; display: grid; gap: 6px; font-size: .9rem; }
+.gruende li { padding: 8px 10px; background: #f7f8fa; border-radius: 6px; }
+.gruende p { margin: 4px 0 0; }

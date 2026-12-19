@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=9';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=9';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=10';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=10';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -10,7 +10,7 @@ const app = document.getElementById('app');
 const nav = document.getElementById('nav');
 const modal = document.getElementById('modal');
 
-const state = { user: null, profile: null, unread: 0, channels: [], recovery: false };
+const state = { user: null, profile: null, admin: false, unread: 0, channels: [], recovery: false };
 
 /* ---------- Hilfsfunktionen ---------- */
 
@@ -32,10 +32,22 @@ const fmtWann = (iso) => {
   if (tage === 1) return `Gestern, ${uhr}`;
   return d.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 };
+const tageBis = (iso) => Math.ceil((new Date(iso) - new Date()) / 86400000);
+const ablaufText = (l) => {
+  const t = tageBis(l.expires_at);
+  if (t <= 0) return 'Abgelaufen – nicht mehr sichtbar';
+  if (t === 1) return 'Läuft morgen ab';
+  return t <= 14 ? `Läuft in ${t} Tagen ab` : `Online bis ${fmtDatum(l.expires_at)}`;
+};
+async function verlaengern(id) {
+  const { error } = await sb.rpc('verlaengern', { p_id: id });
+  if (error) { fehler(error); return false; }
+  toast('Anzeige um 60 Tage verlängert.');
+  return true;
+}
 const fmtZeit = (iso) => new Date(iso).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-// Demo-Bilder liegen im Repo (Ordner demo/), echte Fotos im Supabase-Speicher.
-const fotoUrl = (path) => (path.startsWith('demo/') ? path : sb.storage.from('fotos').getPublicUrl(path).data.publicUrl);
+const fotoUrl = (path) => sb.storage.from('fotos').getPublicUrl(path).data.publicUrl;
 
 const optionen = (list, selected, leer) =>
   (leer ? `<option value="">${esc(leer)}</option>` : '') +
@@ -58,6 +70,10 @@ function fehler(err, fallback = 'Das hat nicht geklappt. Bitte versuch es noch e
   console.error(err);
   const msg = err?.message || '';
   const code = err?.code || '';
+  if (state.profile?.gesperrt && (code === '42501' || /row-level security|gesperrt/i.test(msg))) {
+    toast('Dein Konto ist gesperrt. Bei Fragen schreib an die Kontaktadresse im Impressum.', 'error');
+    return;
+  }
   const nachCode = {
     over_email_send_rate_limit: 'Gerade wurden zu viele Bestätigungs-Mails verschickt. Bitte versuch es in einer Stunde noch einmal.',
     over_request_rate_limit: 'Zu viele Versuche. Bitte warte ein paar Minuten.',
@@ -202,6 +218,7 @@ function renderNav() {
     ${link('#/nachrichten', 'Nachrichten')}
     ${link('#/meine', 'Meine Anzeigen')}
     ${link('#/konto', 'Konto')}
+    ${state.admin ? link('#/admin', 'Admin') : ''}
     <a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`
     : `${link('#/merkliste', 'Merkliste', merkBadge)}<a href="#/login">Einloggen</a><a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
   const unten = document.getElementById('unten');
@@ -465,6 +482,8 @@ async function seiteInserat(id) {
           : 'Privatverkauf: Kein gesetzliches Rücktrittsrecht, in der Regel ohne Gewährleistung.'}</p>
         <div class="aktionen">
           ${meins ? `
+            <p class="ablauf-info${tageBis(l.expires_at) <= 14 ? ' bald' : ''}">${esc(ablaufText(l))}
+              <button type="button" class="link-btn" id="verlaengern">Verlängern</button></p>
             <a class="btn" href="#/bearbeiten/${esc(l.id)}">Bearbeiten</a>
             <select id="status" aria-label="Status ändern">${optionen([
               { value: 'aktiv', label: 'Aktiv' }, { value: 'reserviert', label: 'Reserviert' }, { value: 'verkauft', label: 'Verkauft' }], l.status)}</select>
@@ -491,6 +510,7 @@ async function seiteInserat(id) {
   });
 
   if (meins) {
+    document.getElementById('verlaengern').addEventListener('click', async () => { if (await verlaengern(l.id)) router(); });
     document.getElementById('status').addEventListener('change', async (e) => {
       const { error: err } = await sb.from('listings').update({ status: e.target.value }).eq('id', l.id);
       if (err) return fehler(err);
@@ -498,7 +518,7 @@ async function seiteInserat(id) {
     });
     document.getElementById('loeschen').addEventListener('click', async () => {
       if (!confirm('Inserat wirklich löschen? Das lässt sich nicht rückgängig machen.')) return;
-      const echte = l.photo_paths.filter((p) => !p.startsWith('demo/'));
+      const echte = l.photo_paths;
       if (echte.length) await sb.storage.from('fotos').remove(echte);
       const { error: err } = await sb.from('listings').delete().eq('id', l.id);
       if (err) return fehler(err);
@@ -703,7 +723,7 @@ async function seiteFormular(id) {
       if (id) ergebnis = await sb.from('listings').update(daten).eq('id', id).select('id').single();
       else ergebnis = await sb.from('listings').insert({ ...daten, user_id: state.user.id }).select('id').single();
       if (ergebnis.error) throw ergebnis.error;
-      const zuLoeschen = entfernt.filter((p) => !p.startsWith('demo/'));
+      const zuLoeschen = entfernt;
       if (zuLoeschen.length) await sb.storage.from('fotos').remove(zuLoeschen);
       merkePlz(plz);
       toast(id ? 'Gespeichert.' : 'Dein Inserat ist online.');
@@ -713,6 +733,88 @@ async function seiteFormular(id) {
       busy(btn, false);
     }
   });
+}
+
+async function seiteAdmin() {
+  if (brauchtLogin()) return;
+  if (!state.admin) { render('<p class="leer">Dieser Bereich ist nur für Administratoren.</p>'); return; }
+  render(`
+    <h1>Admin</h1>
+    <h2>Gemeldete Anzeigen</h2>
+    <div id="meldungen"><p class="loading">Lädt …</p></div>
+    <h2>Gesperrte Nutzer</h2>
+    <div id="gesperrte"><p class="loading">Lädt …</p></div>`);
+
+  const grundText = { rechtswidrig: 'Rechtswidriges Angebot', gefaehrlich: 'Gefährlicher Stoff', betrug: 'Verdacht auf Betrug', falsche_angaben: 'Falsche Angaben', sonstiges: 'Sonstiges' };
+  const [{ data: reports, error }, { data: gesperrte }] = await Promise.all([
+    sb.from('reports').select('id, reason, details, created_at, listing_id, listings(id, title, user_id, photo_paths, profiles(display_name, gesperrt))').order('created_at', { ascending: false }),
+    sb.rpc('admin_gesperrte'),
+  ]);
+  const mBox = document.getElementById('meldungen');
+  const gBox = document.getElementById('gesperrte');
+  if (!mBox) return;
+  if (error) { mBox.innerHTML = '<p class="leer">Meldungen konnten nicht geladen werden.</p>'; console.error(error); return; }
+
+  const gruppen = new Map();
+  for (const r of reports || []) {
+    if (!r.listings) continue;
+    if (!gruppen.has(r.listing_id)) gruppen.set(r.listing_id, { listing: r.listings, meldungen: [] });
+    gruppen.get(r.listing_id).meldungen.push(r);
+  }
+  mBox.innerHTML = gruppen.size ? `<ul class="admin-liste">${[...gruppen.values()].map(({ listing: l, meldungen }) => `
+    <li>
+      <div class="admin-kopf">
+        ${l.photo_paths?.[0] ? `<img src="${esc(fotoUrl(l.photo_paths[0]))}" alt="">` : '<span class="kein-bild klein"></span>'}
+        <div><a href="#/inserat/${esc(l.id)}"><b>${esc(l.title)}</b></a>
+          <span class="meta">von ${esc(l.profiles?.display_name || 'Nutzer')}${l.profiles?.gesperrt ? ' (gesperrt)' : ''} · ${meldungen.length} Meldung${meldungen.length > 1 ? 'en' : ''}</span></div>
+      </div>
+      <ul class="gruende">${meldungen.map((m) => `<li><b>${esc(grundText[m.reason] || m.reason)}</b> <span class="meta">${esc(fmtZeit(m.created_at))}</span>${m.details ? `<p>${esc(m.details)}</p>` : ''}</li>`).join('')}</ul>
+      <div class="aktionen">
+        <button class="btn btn-danger btn-small" data-entfernen="${esc(l.id)}" data-titel="${esc(l.title)}">Anzeige entfernen</button>
+        <button class="btn btn-ghost btn-small" data-verwerfen="${esc(l.id)}">Meldungen verwerfen</button>
+        ${l.profiles?.gesperrt ? '' : `<button class="btn btn-ghost btn-small" data-sperren="${esc(l.user_id)}">Anbieter sperren</button>`}
+      </div>
+    </li>`).join('')}</ul>` : '<p class="leer">Keine offenen Meldungen.</p>';
+
+  gBox.innerHTML = gesperrte?.length ? `<ul class="suchliste">${gesperrte.map((g) => `
+    <li><div><b>${esc(g.display_name)}</b><span class="meta">Mitglied seit ${esc(fmtDatum(g.created_at))}</span></div>
+    <button class="btn btn-ghost btn-small" data-entsperren="${esc(g.id)}">Entsperren</button></li>`).join('')}</ul>`
+    : '<p class="leer">Niemand ist gesperrt.</p>';
+
+  const klick = async (e) => {
+    const t = e.target;
+    if (t.dataset.entfernen) {
+      modal.innerHTML = `<form id="entfernenForm" class="dialog">
+        <h2>Anzeige entfernen</h2>
+        <p><b>${esc(t.dataset.titel)}</b></p>
+        <label>Begründung (bekommt der Anbieter zu sehen)
+          <textarea name="grund" required maxlength="1000" rows="4" placeholder="z. B. Das Angebot enthält Asbest und darf nicht verkauft werden (Punkt 3 der Nutzungsbedingungen)."></textarea></label>
+        <div class="aktionen"><button type="button" class="btn btn-ghost" id="abbrechen">Abbrechen</button><button class="btn btn-danger" type="submit">Endgültig entfernen</button></div>
+      </form>`;
+      modal.showModal();
+      document.getElementById('abbrechen').onclick = () => modal.close();
+      document.getElementById('entfernenForm').addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        const grund = String(new FormData(ev.target).get('grund')).trim();
+        const { error: err } = await sb.rpc('admin_anzeige_entfernen', { p_id: t.dataset.entfernen, p_grund: grund });
+        if (err) return fehler(err);
+        modal.close(); toast('Anzeige entfernt, Anbieter wurde informiert.'); router();
+      });
+    } else if (t.dataset.verwerfen) {
+      if (!confirm('Alle Meldungen zu dieser Anzeige verwerfen? Die Anzeige bleibt online.')) return;
+      const { error: err } = await sb.from('reports').delete().eq('listing_id', t.dataset.verwerfen);
+      if (err) return fehler(err);
+      toast('Meldungen verworfen.'); router();
+    } else if (t.dataset.sperren || t.dataset.entsperren) {
+      const sperren = Boolean(t.dataset.sperren);
+      if (sperren && !confirm('Anbieter sperren? Er kann dann keine Anzeigen mehr aufgeben und keine Nachrichten senden.')) return;
+      const { error: err } = await sb.rpc('admin_sperren', { p_user: t.dataset.sperren || t.dataset.entsperren, p_sperren: sperren });
+      if (err) return fehler(err);
+      toast(sperren ? 'Nutzer gesperrt.' : 'Nutzer entsperrt.'); router();
+    }
+  };
+  app.addEventListener('click', klick);
+  aufraeumen = () => app.removeEventListener('click', klick);
 }
 
 async function seiteMerkliste() {
@@ -732,12 +834,29 @@ async function seiteMerkliste() {
 
 async function seiteMeine() {
   if (brauchtLogin()) return;
-  render('<h1>Meine Anzeigen</h1><div id="liste" class="raster"><p class="loading">Lädt …</p></div>');
+  render(`<div class="liste-kopf"><h1>Meine Anzeigen</h1><a class="btn" href="#/neu">+ Anzeige aufgeben</a></div>
+    <p class="hinweis">Anzeigen sind 60 Tage online. Danach verschwinden sie automatisch aus der Suche – mit „Verlängern“ holst du sie zurück.</p>
+    <div id="liste" class="raster"><p class="loading">Lädt …</p></div>`);
   const { data, error } = await sb.from('listings').select('*').eq('user_id', state.user.id).order('created_at', { ascending: false });
   const box = document.getElementById('liste');
   if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; return; }
-  box.innerHTML = data.length ? data.map(inseratKarte).join('')
-    : '<div class="leer"><p>Du hast noch nichts inseriert.</p><a class="btn" href="#/neu">Erstes Inserat erstellen</a></div>';
+  if (!data.length) {
+    box.innerHTML = '<div class="leer"><p><b>Du hast noch keine Anzeigen.</b></p><a class="btn" href="#/neu">Erste Anzeige aufgeben</a></div>';
+    return;
+  }
+  box.innerHTML = data.map((l) => {
+    const t = tageBis(l.expires_at);
+    const klasse = t <= 0 ? 'ablauf abgelaufen' : t <= 14 ? 'ablauf bald' : 'ablauf';
+    return `<div class="meine${t <= 0 ? ' ist-abgelaufen' : ''}">${inseratKarte(l)}
+      <div class="${klasse}"><span>${esc(ablaufText(l))}</span>
+      ${t <= 14 ? `<button type="button" class="btn btn-small" data-verlaengern="${esc(l.id)}">Verlängern</button>` : ''}</div></div>`;
+  }).join('');
+  box.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-verlaengern]');
+    if (!b) return;
+    busy(b, true);
+    if (await verlaengern(b.dataset.verlaengern)) router(); else busy(b, false);
+  });
 }
 
 async function seiteSuchauftraege() {
@@ -979,6 +1098,8 @@ async function seiteKonto() {
     <section class="formular schmal">
       <h1>Dein Konto</h1>
       <p class="meta">Angemeldet als ${esc(state.user.email)}</p>
+      ${state.profile?.gesperrt ? '<p class="warnung">Dein Konto ist gesperrt. Du kannst keine Anzeigen aufgeben und keine Nachrichten senden. Bei Fragen schreib an die Kontaktadresse im <a href="#/impressum">Impressum</a>.</p>' : ''}
+      <div id="hinweise"></div>
       <form id="profil">
         <label>Anzeigename<input name="name" required maxlength="40" value="${esc(state.profile?.display_name || '')}"></label>
         <button class="btn" type="submit">Speichern</button>
@@ -995,6 +1116,14 @@ async function seiteKonto() {
         <button class="btn btn-danger" id="loeschen">Konto endgültig löschen</button>
       </div>
     </section>`);
+
+  sb.from('moderation').select('*').eq('user_id', state.user.id).order('created_at', { ascending: false }).then(({ data }) => {
+    const box = document.getElementById('hinweise');
+    if (!box || !data?.length) return;
+    box.innerHTML = `<h2>Entfernte Anzeigen</h2><ul class="moderation">${data.map((m) => `
+      <li><b>${esc(m.titel)}</b><span class="meta">Entfernt am ${esc(fmtDatum(m.created_at))}</span><p>Begründung: ${esc(m.grund)}</p></li>`).join('')}</ul>
+      <p class="hinweis">Wenn du mit einer Entscheidung nicht einverstanden bist, schreib an die Kontaktadresse im Impressum.</p>`;
+  });
 
   document.getElementById('profil').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1038,7 +1167,7 @@ async function seiteKonto() {
     busy(btn, true);
     try {
       const { data: meine } = await sb.from('listings').select('photo_paths').eq('user_id', state.user.id);
-      const pfade = (meine || []).flatMap((l) => l.photo_paths).filter((p) => !p.startsWith('demo/'));
+      const pfade = (meine || []).flatMap((l) => l.photo_paths);
       if (pfade.length) await sb.storage.from('fotos').remove(pfade);
       const { error } = await sb.rpc('delete_my_account');
       if (error) throw error;
@@ -1060,6 +1189,7 @@ const routen = [
   [/^#\/bearbeiten\/([\w-]+)$/, seiteFormular],
   [/^#\/meine$/, seiteMeine],
   [/^#\/merkliste$/, seiteMerkliste],
+  [/^#\/admin$/, seiteAdmin],
   [/^#\/suchauftraege$/, seiteSuchauftraege],
   [/^#\/nachrichten$/, seiteNachrichten],
   [/^#\/chat\/([\w-]+)$/, seiteChat],
@@ -1090,7 +1220,9 @@ async function setzeUser(session) {
   if (state.user) {
     const { data } = await sb.from('profiles').select('*').eq('id', state.user.id).maybeSingle();
     state.profile = data;
-  } else state.profile = null;
+    const { data: admin } = await sb.rpc('is_admin');
+    state.admin = admin === true;
+  } else { state.profile = null; state.admin = false; }
   await ladeUnread();
   abonniereTreffer();
 }
