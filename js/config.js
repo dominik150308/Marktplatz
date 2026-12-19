@@ -26,9 +26,9 @@ export const UMKREIS = [
 
 // Für Impressum und Datenschutzerklärung. Vor dem Start ausfüllen!
 export const BETREIBER = {
-  name: '[Vor- und Nachname]',
-  adresse: '[Straße Nr., PLZ Ort, Österreich]',
-  email: '[kontakt@deine-domain.at]',
-  gewerbe: '[Gewerbe laut Gewerbeanmeldung]',
-  behoerde: '[Gewerbebehörde, z. B. Magistratisches Bezirksamt]',
+  name: 'Dominik Schriebl',
+  adresse: '9400 Wolfsberg, Österreich',
+  email: 'help@resterl.at',
+  gewerbe: '',
+  behoerde: '',
 };

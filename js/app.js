@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=4';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=4';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=5';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=5';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -48,12 +48,27 @@ function toast(text, art = 'ok') {
 function fehler(err, fallback = 'Das hat nicht geklappt. Bitte versuch es noch einmal.') {
   console.error(err);
   const msg = err?.message || '';
+  const code = err?.code || '';
+  const nachCode = {
+    over_email_send_rate_limit: 'Gerade wurden zu viele Bestätigungs-Mails verschickt. Bitte versuch es in einer Stunde noch einmal.',
+    over_request_rate_limit: 'Zu viele Versuche. Bitte warte ein paar Minuten.',
+    email_address_invalid: 'Diese E-Mail-Adresse wird nicht akzeptiert. Bitte verwende eine echte Adresse.',
+    weak_password: 'Das Passwort ist zu schwach. Nimm mindestens 8 Zeichen.',
+    user_already_exists: 'Mit dieser E-Mail gibt es schon ein Konto. Melde dich an.',
+    email_exists: 'Mit dieser E-Mail gibt es schon ein Konto. Melde dich an.',
+    invalid_credentials: 'E-Mail oder Passwort stimmt nicht.',
+    email_not_confirmed: 'Bitte bestätige zuerst deine E-Mail-Adresse über den Link im Postfach.',
+  };
   const bekannt = {
     'Invalid login credentials': 'E-Mail oder Passwort stimmt nicht.',
-    'Email not confirmed': 'Bitte bestätige zuerst deine E-Mail-Adresse (Link im Postfach).',
-    'User already registered': 'Mit dieser E-Mail gibt es schon ein Konto.',
+    'Email not confirmed': 'Bitte bestätige zuerst deine E-Mail-Adresse über den Link im Postfach.',
+    'User already registered': 'Mit dieser E-Mail gibt es schon ein Konto. Melde dich an.',
   };
-  toast(bekannt[msg] || (msg.startsWith('Password should') ? 'Das Passwort muss mindestens 8 Zeichen haben.' : fallback), 'error');
+  const text = nachCode[code] || bekannt[msg]
+    || (/rate limit/i.test(msg) ? nachCode.over_email_send_rate_limit : '')
+    || (msg.startsWith('Password should') ? 'Das Passwort muss mindestens 8 Zeichen haben.' : '')
+    || fallback;
+  toast(text, 'error');
 }
 
 function render(html) {

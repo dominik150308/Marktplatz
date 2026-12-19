@@ -1,4 +1,4 @@
-import { BETREIBER as B } from './config.js?v=4';
+import { BETREIBER as B } from './config.js?v=5';
 
 // VORLAGEN – vor dem öffentlichen Start ausfüllen und von einer Fachperson
 // (z. B. WKO-Gründerservice, Anwalt) prüfen lassen. Keine Rechtsberatung.
@@ -11,9 +11,9 @@ export function renderImpressum() {
     <h1>Impressum</h1>
     <p>Informationen gemäß § 5 E-Commerce-Gesetz und Offenlegung gemäß § 25 Mediengesetz.</p>
     <p><b>${esc(B.name)}</b><br>${esc(B.adresse)}<br>E-Mail: ${esc(B.email)}</p>
-    <p>Unternehmensgegenstand: Betrieb einer Online-Plattform zur Vermittlung von Baumaterial-Resten<br>
+    <p>Betrieb einer Online-Plattform zur Vermittlung von Baumaterial-Resten${B.gewerbe ? `<br>
       Gewerbe: ${esc(B.gewerbe)}<br>Gewerbebehörde: ${esc(B.behoerde)}<br>
-      Mitglied der Wirtschaftskammer Österreich</p>
+      Mitglied der Wirtschaftskammer Österreich` : ''}</p>
     <p>Grundlegende Richtung: Information über und Vermittlung von gebrauchtem und übrig gebliebenem Baumaterial.</p>
     <h2>Kontaktstelle nach dem Digital Services Act</h2>
     <p>Für Behörden und Nutzer: ${esc(B.email)} (Deutsch oder Englisch). Rechtswidrige Inserate kannst du direkt
