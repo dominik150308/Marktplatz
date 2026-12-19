@@ -222,3 +222,66 @@ dialog::backdrop { background: rgba(16, 24, 40, .45); }
   .details { display: none; }
   .formular, .text { padding: 16px; }
 }
+
+/* ---------- Erweiterungen ---------- */
+/* Kategorie-Kacheln */
+.kategorien { gap: 10px; padding: 16px 0 6px; }
+.kategorien a { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 104px; padding: 12px 8px; border-radius: var(--radius);
+  text-align: center; white-space: normal; font-size: .8rem; line-height: 1.2; box-shadow: var(--schatten); }
+.kategorien a .ico { width: 28px; height: 28px; color: var(--orange); }
+.kategorien a.aktiv { background: var(--orange-hell); border-color: var(--orange); color: var(--orange-dunkel); }
+.kategorien a.aktiv .ico { color: var(--orange-dunkel); }
+
+/* Banner */
+.banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-top: 12px; padding: 16px 20px;
+  border-radius: var(--radius); background: linear-gradient(90deg, #fff1e8, #fff8f3); border: 1px solid #ffd9c2; }
+.banner b { display: block; font-size: 1.05rem; }
+.banner span { color: #6b4a36; font-size: .92rem; }
+
+/* Filterzeile */
+.filter { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.filter select { width: auto; padding: 7px 10px; font-size: .9rem; }
+.check.klein { margin: 0; font-size: .88rem; align-items: center; }
+.check.klein input { margin: 0; }
+
+/* Herz auf Karten */
+.herz { position: absolute; top: 8px; right: 8px; width: 34px; height: 34px; display: grid; place-items: center; border: 0; border-radius: 50%;
+  background: rgba(255,255,255,.92); cursor: pointer; box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.herz svg { width: 18px; height: 18px; fill: none; stroke: var(--text); stroke-width: 1.8; }
+.herz:hover svg { stroke: var(--rot); }
+.herz.an svg, .merken.an svg { fill: var(--rot); stroke: var(--rot); }
+.badge.grau { background: #9aa0a8; }
+
+/* Detail: Brotkrümel, Galerie, Aktionen */
+.krumen { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 0 0 12px; font-size: .87rem; color: var(--grau); }
+.krumen span:last-child { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40ch; }
+#hauptbild { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 6px; }
+.thumbs { display: flex; gap: 8px; overflow-x: auto; }
+.thumbs button { flex: none; width: 72px; height: 54px; padding: 0; border: 2px solid transparent; border-radius: 6px; overflow: hidden; cursor: pointer; background: none; }
+.thumbs button.aktiv { border-color: var(--orange); }
+.thumbs img { width: 100%; height: 100%; object-fit: cover; }
+.mini-aktionen { display: flex; gap: 18px; margin: 0 0 10px; }
+.mini-aktionen .link-btn { display: inline-flex; align-items: center; gap: 5px; font-size: .9rem; }
+.merken svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; }
+
+/* Footer */
+.footer { flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.footer p { margin: 0; color: var(--grau); }
+.footer div { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; }
+
+/* Untere Leiste am Handy */
+.unten { display: none; }
+@media (max-width: 700px) {
+  body { padding-bottom: 64px; }
+  .topbar #nav { display: none; }
+  .unten { display: grid; grid-template-columns: repeat(5, 1fr); position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; height: 60px;
+    background: #fff; border-top: 1px solid var(--linie); padding-bottom: env(safe-area-inset-bottom); }
+  .unten a { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; color: var(--grau); font-size: .68rem; }
+  .unten a:hover { text-decoration: none; }
+  .unten a svg { width: 22px; height: 22px; }
+  .unten a[aria-current="page"] { color: var(--orange-dunkel); }
+  .unten .badge { position: absolute; top: 4px; left: 55%; }
+  .unten-plus { align-self: center; justify-self: center; width: 46px; height: 46px; border-radius: 50%; background: var(--orange); color: #fff !important; box-shadow: 0 3px 10px rgba(240,100,25,.4); margin-top: -18px; }
+  .kategorien a { width: 88px; padding: 10px 6px; font-size: .75rem; }
+  #toast { bottom: 76px; }
+}

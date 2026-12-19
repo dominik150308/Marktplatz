@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=8';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=8';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=9';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=9';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -105,6 +105,51 @@ function plzGueltig(plz) { return /^[0-9]{4,5}$/.test(plz); }
 function meinePlz() { try { return localStorage.getItem('plz') || ''; } catch { return ''; } }
 function merkePlz(plz) { try { if (plzGueltig(plz)) localStorage.setItem('plz', plz); } catch { /* egal */ } }
 
+/* ---------- Symbole ---------- */
+
+const ICON = {
+  'Fliesen & Naturstein': '<rect x="3" y="3" width="8" height="8"/><rect x="13" y="3" width="8" height="8"/><rect x="3" y="13" width="8" height="8"/><rect x="13" y="13" width="8" height="8"/>',
+  'Parkett & Laminat': '<path d="M3 6h18M3 12h18M3 18h18M9 6v6M15 12v6M6 18v3M17 3v3"/>',
+  'Vinyl & Teppich': '<path d="M4 5h12a4 4 0 0 1 0 8H8a4 4 0 0 0 0 8h12"/>',
+  'Farben & Lacke': '<path d="M5 4h11v5H5zM16 6h3v6h-8v3"/><path d="M10 15h2v6h-2z"/>',
+  'Tapeten': '<path d="M4 4h12v16H4zM16 6h4M8 8l4 4M8 14l4-4"/>',
+  'Holz & Platten': '<path d="M3 8l9-4 9 4-9 4zM3 8v8l9 4 9-4V8"/>',
+  'Dämmung & Trockenbau': '<path d="M3 5h18v14H3zM3 9.5c3 0 3 2 6 2s3-2 6-2 3 2 6 2M3 14.5c3 0 3 2 6 2s3-2 6-2 3 2 6 2"/>',
+  'Sanitär': '<path d="M7 3v5a5 5 0 0 0 10 0V3M12 13v4M8 21h8"/>',
+  'Elektro & Licht': '<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.8.8 1 1.5 1 2.5h6c0-1 .2-1.7 1-2.5A6 6 0 0 0 12 3z"/>',
+  'Fenster & Türen': '<path d="M5 3h14v18H5zM12 3v18M5 12h14"/>',
+  'Sonstiges': '<circle cx="6" cy="12" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="18" cy="12" r="1.5"/>',
+  alle: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
+};
+const icon = (name, cls = 'ico') => `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name] || ICON.Sonstiges}</svg>`;
+const HERZ = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20s-7-4.4-9-8.6C1.7 8.4 3.6 5 7 5c2 0 3.3 1.1 5 3 1.7-1.9 3-3 5-3 3.4 0 5.3 3.4 4 6.4-2 4.2-9 8.6-9 8.6z"/></svg>';
+
+const merkliste = {
+  laden() { try { return JSON.parse(localStorage.getItem('merkliste') || '[]'); } catch { return []; } },
+  hat(id) { return this.laden().includes(id); },
+  umschalten(id) {
+    const liste = this.laden();
+    const neu = liste.includes(id) ? liste.filter((x) => x !== id) : [id, ...liste].slice(0, 200);
+    try { localStorage.setItem('merkliste', JSON.stringify(neu)); } catch { /* egal */ }
+    return neu.includes(id);
+  },
+};
+
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-merken]');
+  if (!btn) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const an = merkliste.umschalten(btn.dataset.merken);
+  document.querySelectorAll(`[data-merken="${CSS.escape(btn.dataset.merken)}"]`).forEach((b) => {
+    b.classList.toggle('an', an);
+    b.setAttribute('aria-pressed', String(an));
+    const t = b.querySelector('.merken-text'); if (t) t.textContent = an ? 'Gemerkt' : 'Merken';
+  });
+  toast(an ? 'Zur Merkliste hinzugefügt.' : 'Von der Merkliste entfernt.');
+  renderNav();
+});
+
 /* ---------- Bilder: verkleinern und Metadaten (GPS) entfernen ---------- */
 
 async function bildVerarbeiten(file, maxSeite = 1600, qualitaet = 0.82) {
@@ -146,19 +191,30 @@ const blobZuBase64 = (blob) => new Promise((resolve, reject) => {
 
 function renderNav() {
   const route = location.hash || '#/';
-  const link = (href, text, extra = '') =>
-    `<a href="${href}"${route === href || (href !== '#/' && route.startsWith(href)) ? ' aria-current="page"' : ''}>${text}${extra}</a>`;
-  if (!state.user) {
-    nav.innerHTML = `<a href="#/login">Einloggen</a><a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
-    return;
-  }
+  const aktiv = (href) => (href === '#/' ? /^#\/?(\?.*)?$/.test(route) : route.startsWith(href));
+  const link = (href, text, extra = '') => `<a href="${href}"${aktiv(href) ? ' aria-current="page"' : ''}>${text}${extra}</a>`;
+  const zahl = merkliste.laden().length;
+  const merkBadge = zahl ? ` <span class="badge grau">${zahl}</span>` : '';
   const badge = state.unread ? ` <span class="badge" aria-label="${state.unread} neue Treffer">${state.unread}</span>` : '';
-  nav.innerHTML = `
+  nav.innerHTML = state.user ? `
+    ${link('#/merkliste', 'Merkliste', merkBadge)}
     ${link('#/suchauftraege', 'Suchaufträge', badge)}
     ${link('#/nachrichten', 'Nachrichten')}
     ${link('#/meine', 'Meine Anzeigen')}
     ${link('#/konto', 'Konto')}
-    <a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
+    <a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`
+    : `${link('#/merkliste', 'Merkliste', merkBadge)}<a href="#/login">Einloggen</a><a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
+  const unten = document.getElementById('unten');
+  if (unten) {
+    const u = (href, text, svg, extra = '') => `<a href="${href}"${aktiv(href) ? ' aria-current="page"' : ''}>${svg}<span>${text}</span>${extra}</a>`;
+    const svg = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+    unten.innerHTML = `
+      ${u('#/', 'Suchen', svg('<circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/>'))}
+      ${u('#/merkliste', 'Merkliste', svg('<path d="M12 20s-7-4.4-9-8.6C1.7 8.4 3.6 5 7 5c2 0 3.3 1.1 5 3 1.7-1.9 3-3 5-3 3.4 0 5.3 3.4 4 6.4-2 4.2-9 8.6-9 8.6z"/>'))}
+      <a href="#/neu" class="unten-plus" aria-label="Anzeige aufgeben">${svg('<path d="M12 5v14M5 12h14"/>')}</a>
+      ${u('#/nachrichten', 'Nachrichten', svg('<path d="M4 5h16v11H8l-4 4z"/>'))}
+      ${u(state.user ? '#/konto' : '#/login', state.user ? 'Konto' : 'Login', svg('<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>'), badge)}`;
+  }
 }
 
 async function ladeUnread() {
@@ -188,7 +244,8 @@ function inseratKarte(l) {
   const details = [l.manufacturer, l.dimensions, l.quantity].filter(Boolean).join(', ');
   return `
     <a class="karte" href="#/inserat/${esc(l.id)}">
-      <div class="karte-bild">${bild}${status}${l.photo_paths?.length > 1 ? `<span class="anzahl">${l.photo_paths.length} Fotos</span>` : ''}</div>
+      <div class="karte-bild">${bild}${status}
+        <button type="button" class="herz${merkliste.hat(l.id) ? ' an' : ''}" data-merken="${esc(l.id)}" aria-pressed="${merkliste.hat(l.id)}" aria-label="Merken">${HERZ}</button>${l.photo_paths?.length > 1 ? `<span class="anzahl">${l.photo_paths.length} Fotos</span>` : ''}</div>
       <div class="karte-text">
         <p class="preis">${esc(fmtPreis(l.price_cents))}</p>
         <h3>${esc(l.title)}</h3>
@@ -228,22 +285,40 @@ async function seiteStart() {
       </div>
     </section>
     <nav class="kategorien" aria-label="Kategorien">
-      <a href="#/" class="${!kat ? 'aktiv' : ''}">Alle</a>
-      ${KATEGORIEN.map((k) => `<a href="#/?kat=${encodeURIComponent(k)}" class="${k === kat ? 'aktiv' : ''}">${esc(k)}</a>`).join('')}
+      <a href="#/" class="${!kat ? 'aktiv' : ''}">${icon('alle')}<span>Alle</span></a>
+      ${KATEGORIEN.map((k) => `<a href="#/?kat=${encodeURIComponent(k)}" class="${k === kat ? 'aktiv' : ''}">${icon(k)}<span>${esc(k)}</span></a>`).join('')}
     </nav>
+    ${!q && !kat ? `<aside class="banner">
+      <div><b>Reste im Keller?</b><span>Fliesen, Farbe oder Boden übrig – in 2 Minuten inseriert, kostenlos.</span></div>
+      <a class="btn" href="#/neu">Anzeige aufgeben</a>
+    </aside>` : ''}
     <section class="liste">
       <div class="liste-kopf">
         <h2>${q || kat ? `Ergebnisse${kat && !q ? ` in ${esc(kat)}` : ''}` : 'Neueste Anzeigen'}<span id="anzahl" class="anzahl-text"></span></h2>
-        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">Suchauftrag speichern</button>' : ''}
+        <div class="filter">
+          <label class="check klein"><input type="checkbox" id="gratis" ${p.get('gratis') ? 'checked' : ''}> Nur zu verschenken</label>
+          <label class="sr" for="sort">Sortieren</label>
+          <select id="sort">${optionen([{ value: 'neu', label: 'Neueste zuerst' }, { value: 'preis_auf', label: 'Preis aufsteigend' }, { value: 'preis_ab', label: 'Preis absteigend' }], p.get('sort') || 'neu')}</select>
+          ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">Suchauftrag speichern</button>' : ''}
+        </div>
       </div>
       <div id="ergebnisse" class="raster"><p class="loading">Lädt …</p></div>
     </section>`);
+
+  const setzeParam = (key, value) => {
+    const neu = new URLSearchParams(location.hash.split('?')[1] || '');
+    if (value) neu.set(key, value); else neu.delete(key);
+    location.hash = `#/?${neu.toString()}`;
+  };
+  document.getElementById('sort').addEventListener('change', (e) => setzeParam('sort', e.target.value === 'neu' ? '' : e.target.value));
+  document.getElementById('gratis').addEventListener('change', (e) => setzeParam('gratis', e.target.checked ? '1' : ''));
 
   document.getElementById('suche').addEventListener('submit', (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const neu = new URLSearchParams();
     for (const k of ['q', 'kat', 'plz', 'umkreis']) { const v = String(f.get(k) || '').trim(); if (v) neu.set(k, v); }
+    for (const k of ['sort', 'gratis']) if (p.get(k)) neu.set(k, p.get(k));
     const plzWert = neu.get('plz');
     if (plzWert && !plzGueltig(plzWert)) { toast('Die Postleitzahl braucht 4 oder 5 Ziffern.', 'error'); return; }
     if (plzWert) merkePlz(plzWert);
@@ -280,7 +355,12 @@ async function seiteStart() {
   const box = document.getElementById('ergebnisse');
   if (!box) return;
   if (error) { box.innerHTML = '<p class="leer">Die Suche hat nicht geklappt. Bitte lade die Seite neu.</p>'; console.error(error); return; }
-  if (!data.length) {
+  let liste = data;
+  if (p.get('gratis')) liste = liste.filter((l) => l.price_cents === 0);
+  const preis = (l) => (l.price_cents === null ? Infinity : l.price_cents);
+  if (p.get('sort') === 'preis_auf') liste = [...liste].sort((a, b) => preis(a) - preis(b));
+  if (p.get('sort') === 'preis_ab') liste = [...liste].sort((a, b) => (b.price_cents ?? -1) - (a.price_cents ?? -1));
+  if (!liste.length) {
     box.innerHTML = `<div class="leer">
       <p><b>${q ? 'Dazu gibt es gerade kein Angebot.' : 'Noch keine Inserate.'}</b></p>
       <p>${q ? 'Lass dich benachrichtigen, sobald jemand dieses Material einstellt.' : 'Stell deine Reste als Erste oder Erster ein.'}</p>
@@ -288,9 +368,9 @@ async function seiteStart() {
     </div>`;
     return;
   }
-  box.innerHTML = data.map(inseratKarte).join('');
+  box.innerHTML = liste.map(inseratKarte).join('');
   const zahl = document.getElementById('anzahl');
-  if (zahl) zahl.textContent = ` (${data.length})`;
+  if (zahl) zahl.textContent = ` (${liste.length})`;
 }
 
 async function erkenne(file) {
@@ -351,17 +431,24 @@ async function seiteInserat(id) {
   if (error || !l) { render('<p class="leer">Dieses Inserat gibt es nicht mehr.</p>'); return; }
   const meins = state.user?.id === l.user_id;
   const fotos = l.photo_paths.length
-    ? l.photo_paths.map((p, i) => `<img src="${esc(fotoUrl(p))}" alt="Foto ${i + 1} von ${esc(l.title)}">`).join('')
-    : '<div class="kein-bild gross" aria-hidden="true"></div>';
+    ? `<img id="hauptbild" src="${esc(fotoUrl(l.photo_paths[0]))}" alt="Foto 1 von ${esc(l.title)}">
+       ${l.photo_paths.length > 1 ? `<div class="thumbs">${l.photo_paths.map((p, i) => `<button type="button" data-bild="${esc(fotoUrl(p))}" class="${i === 0 ? 'aktiv' : ''}" aria-label="Foto ${i + 1} anzeigen"><img src="${esc(fotoUrl(p))}" alt=""></button>`).join('')}</div>` : ''}`
+    : '<div class="kein-bild gross">Kein Foto</div>';
+  const gemerkt = merkliste.hat(l.id);
   const zeile = (k, v) => (v ? `<tr><th>${k}</th><td>${esc(v)}</td></tr>` : '');
 
   render(`
+    <nav class="krumen" aria-label="Brotkrümel"><a href="#/">Startseite</a><span>›</span><a href="#/?kat=${encodeURIComponent(l.category)}">${esc(l.category)}</a><span>›</span><span>${esc(l.title)}</span></nav>
     <article class="detail">
       <div class="galerie">${fotos}</div>
       <div class="detail-info">
         <p class="kat">${esc(l.category)}</p>
         ${l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${esc(l.status)}</span>` : ''}
         <h1>${esc(l.title)}</h1>
+        <div class="mini-aktionen">
+          <button type="button" class="link-btn merken${gemerkt ? ' an' : ''}" data-merken="${esc(l.id)}" aria-pressed="${gemerkt}">${HERZ}<span class="merken-text">${gemerkt ? 'Gemerkt' : 'Merken'}</span></button>
+          <button type="button" class="link-btn" id="teilen">Teilen</button>
+        </div>
         <p class="preis gross">${esc(fmtPreis(l.price_cents))}</p>
         <table class="daten">
           ${zeile('Hersteller', l.manufacturer)}${zeile('Serie', l.series)}${zeile('Farbe', l.color)}
@@ -388,6 +475,20 @@ async function seiteInserat(id) {
         </div>
       </div>
     </article>`);
+
+  document.querySelector('.thumbs')?.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-bild]');
+    if (!b) return;
+    document.getElementById('hauptbild').src = b.dataset.bild;
+    document.querySelectorAll('.thumbs button').forEach((x) => x.classList.toggle('aktiv', x === b));
+  });
+  document.getElementById('teilen').addEventListener('click', async () => {
+    const url = location.href;
+    try {
+      if (navigator.share) await navigator.share({ title: l.title, url });
+      else { await navigator.clipboard.writeText(url); toast('Link kopiert.'); }
+    } catch { /* abgebrochen */ }
+  });
 
   if (meins) {
     document.getElementById('status').addEventListener('change', async (e) => {
@@ -612,6 +713,21 @@ async function seiteFormular(id) {
       busy(btn, false);
     }
   });
+}
+
+async function seiteMerkliste() {
+  const ids = merkliste.laden();
+  render('<h1>Merkliste</h1><div id="liste" class="raster"><p class="loading">Lädt …</p></div>');
+  const box = document.getElementById('liste');
+  if (!ids.length) {
+    box.innerHTML = '<div class="leer"><p><b>Noch nichts gemerkt.</b></p><p>Tippe bei einer Anzeige auf das Herz, um sie hier zu sammeln.</p><a class="btn" href="#/">Anzeigen ansehen</a></div>';
+    return;
+  }
+  const { data, error } = await sb.from('listings').select('*').in('id', ids);
+  if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; return; }
+  const sortiert = ids.map((id) => data.find((l) => l.id === id)).filter(Boolean);
+  box.innerHTML = sortiert.length ? sortiert.map(inseratKarte).join('')
+    : '<div class="leer"><p>Die gemerkten Anzeigen gibt es nicht mehr.</p></div>';
 }
 
 async function seiteMeine() {
@@ -943,6 +1059,7 @@ const routen = [
   [/^#\/neu$/, () => seiteFormular(null)],
   [/^#\/bearbeiten\/([\w-]+)$/, seiteFormular],
   [/^#\/meine$/, seiteMeine],
+  [/^#\/merkliste$/, seiteMerkliste],
   [/^#\/suchauftraege$/, seiteSuchauftraege],
   [/^#\/nachrichten$/, seiteNachrichten],
   [/^#\/chat\/([\w-]+)$/, seiteChat],
