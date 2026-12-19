@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=7';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=7';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=8';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=8';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -24,6 +24,14 @@ const fmtPreis = (cents) => {
 };
 
 const fmtDatum = (iso) => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+const fmtWann = (iso) => {
+  const d = new Date(iso); const jetzt = new Date();
+  const tage = Math.floor((new Date(jetzt.toDateString()) - new Date(d.toDateString())) / 86400000);
+  const uhr = d.toLocaleTimeString('de-AT', { hour: '2-digit', minute: '2-digit' });
+  if (tage === 0) return `Heute, ${uhr}`;
+  if (tage === 1) return `Gestern, ${uhr}`;
+  return d.toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+};
 const fmtZeit = (iso) => new Date(iso).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
 // Demo-Bilder liegen im Repo (Ordner demo/), echte Fotos im Supabase-Speicher.
@@ -141,17 +149,16 @@ function renderNav() {
   const link = (href, text, extra = '') =>
     `<a href="${href}"${route === href || (href !== '#/' && route.startsWith(href)) ? ' aria-current="page"' : ''}>${text}${extra}</a>`;
   if (!state.user) {
-    nav.innerHTML = `${link('#/', 'Suchen')}<a href="#/login" class="btn btn-small">Anmelden</a>`;
+    nav.innerHTML = `<a href="#/login">Einloggen</a><a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
     return;
   }
   const badge = state.unread ? ` <span class="badge" aria-label="${state.unread} neue Treffer">${state.unread}</span>` : '';
   nav.innerHTML = `
-    ${link('#/', 'Suchen')}
     ${link('#/suchauftraege', 'Suchaufträge', badge)}
     ${link('#/nachrichten', 'Nachrichten')}
-    ${link('#/meine', 'Meine Inserate')}
+    ${link('#/meine', 'Meine Anzeigen')}
     ${link('#/konto', 'Konto')}
-    <a href="#/neu" class="btn btn-small">Inserieren</a>`;
+    <a href="#/neu" class="btn btn-small btn-aufgeben">+ Anzeige aufgeben</a>`;
 }
 
 async function ladeUnread() {
@@ -176,18 +183,17 @@ function abonniereTreffer() {
 function inseratKarte(l) {
   const bild = l.photo_paths?.[0]
     ? `<img src="${esc(fotoUrl(l.photo_paths[0]))}" alt="" loading="lazy">`
-    : '<div class="kein-bild" aria-hidden="true"></div>';
+    : '<div class="kein-bild" aria-hidden="true">Kein Foto</div>';
   const status = l.status !== 'aktiv' ? `<span class="tag tag-${esc(l.status)}">${l.status === 'reserviert' ? 'Reserviert' : 'Verkauft'}</span>` : '';
-  const zeile = (k, v) => (v ? `<div><dt>${k}</dt><dd>${esc(v)}</dd></div>` : '');
+  const details = [l.manufacturer, l.dimensions, l.quantity].filter(Boolean).join(', ');
   return `
     <a class="karte" href="#/inserat/${esc(l.id)}">
-      <div class="karte-bild">${bild}${status}</div>
+      <div class="karte-bild">${bild}${status}${l.photo_paths?.length > 1 ? `<span class="anzahl">${l.photo_paths.length} Fotos</span>` : ''}</div>
       <div class="karte-text">
+        <p class="preis">${esc(fmtPreis(l.price_cents))}</p>
         <h3>${esc(l.title)}</h3>
-        <dl class="etikett">
-          ${zeile('Hersteller', l.manufacturer)}${zeile('Serie', l.series)}${zeile('Format', l.dimensions)}${zeile('Menge', l.quantity)}
-        </dl>
-        <p class="karte-fuss"><span class="preis">${esc(fmtPreis(l.price_cents))}</span><span class="ort">${esc(l.plz)}</span></p>
+        ${details ? `<p class="details">${esc(details)}</p>` : ''}
+        <p class="ort">${esc(l.plz)}<span>${esc(fmtWann(l.created_at))}</span></p>
       </div>
     </a>`;
 }
@@ -202,30 +208,33 @@ async function seiteStart() {
   const umkreis = p.get('umkreis') || (plz ? 'region' : 'alle');
 
   render(`
-    <section class="hero">
-      <h1>Die Fliese, die dir fehlt, liegt bei jemand anderem im Keller.</h1>
-      <p>Finde ausgelaufene Fliesen, Böden und Farben aus Restbeständen in deiner Umgebung – oder gib deine eigenen Reste weiter.</p>
+    <section class="suchband">
+      <h1>Baumaterial-Reste finden und verkaufen</h1>
       <form id="suche" class="suchleiste" role="search">
         <label class="sr" for="q">Suchbegriff</label>
-        <input id="q" name="q" type="search" placeholder="Hersteller, Serie, Farbe oder Format" value="${esc(q)}">
+        <input id="q" name="q" type="search" placeholder="Was suchst du? z. B. Marazzi Fliese grau" value="${esc(q)}">
         <label class="sr" for="kat">Kategorie</label>
         <select id="kat" name="kat">${optionen(KATEGORIEN, kat, 'Alle Kategorien')}</select>
         <label class="sr" for="plz">Postleitzahl</label>
         <input id="plz" name="plz" inputmode="numeric" maxlength="5" placeholder="PLZ" value="${esc(plz)}">
         <label class="sr" for="umkreis">Umkreis</label>
         <select id="umkreis" name="umkreis">${optionen(UMKREIS, umkreis)}</select>
-        <button class="btn" type="submit">Suchen</button>
+        <button class="btn btn-suchen" type="submit">Suchen</button>
       </form>
       <div class="foto-suche">
-        <label class="link-btn" for="fotoSuche">Mit Foto suchen</label>
+        <label class="foto-btn" for="fotoSuche">Mit Foto suchen</label>
         <input id="fotoSuche" type="file" accept="image/*" hidden>
-        <span class="hinweis">Fotografiere Fliese, Etikett oder Packung – das Produkt wird automatisch erkannt.</span>
+        <span>Foto von Fliese, Etikett oder Packung – das Produkt wird erkannt.</span>
       </div>
     </section>
-    <section>
+    <nav class="kategorien" aria-label="Kategorien">
+      <a href="#/" class="${!kat ? 'aktiv' : ''}">Alle</a>
+      ${KATEGORIEN.map((k) => `<a href="#/?kat=${encodeURIComponent(k)}" class="${k === kat ? 'aktiv' : ''}">${esc(k)}</a>`).join('')}
+    </nav>
+    <section class="liste">
       <div class="liste-kopf">
-        <h2>${q || kat ? 'Ergebnisse' : 'Zuletzt eingestellt'}</h2>
-        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">Benachrichtigen, wenn es auftaucht</button>' : ''}
+        <h2>${q || kat ? `Ergebnisse${kat && !q ? ` in ${esc(kat)}` : ''}` : 'Neueste Anzeigen'}<span id="anzahl" class="anzahl-text"></span></h2>
+        ${q ? '<button class="btn btn-ghost btn-small" id="alsSuchauftrag">Suchauftrag speichern</button>' : ''}
       </div>
       <div id="ergebnisse" class="raster"><p class="loading">Lädt …</p></div>
     </section>`);
@@ -275,11 +284,13 @@ async function seiteStart() {
     box.innerHTML = `<div class="leer">
       <p><b>${q ? 'Dazu gibt es gerade kein Angebot.' : 'Noch keine Inserate.'}</b></p>
       <p>${q ? 'Lass dich benachrichtigen, sobald jemand dieses Material einstellt.' : 'Stell deine Reste als Erste oder Erster ein.'}</p>
-      ${q ? '' : '<a class="btn" href="#/neu">Material inserieren</a>'}
+      ${q ? '' : '<a class="btn" href="#/neu">Anzeige aufgeben</a>'}
     </div>`;
     return;
   }
   box.innerHTML = data.map(inseratKarte).join('');
+  const zahl = document.getElementById('anzahl');
+  if (zahl) zahl.textContent = ` (${data.length})`;
 }
 
 async function erkenne(file) {
@@ -357,8 +368,11 @@ async function seiteInserat(id) {
           ${zeile('Format', l.dimensions)}${zeile('Menge', l.quantity)}${zeile('Abholung', `PLZ ${l.plz}`)}
         </table>
         ${l.description ? `<p class="beschreibung">${esc(l.description)}</p>` : ''}
-        <p class="anbieter">${esc(l.profiles?.display_name || 'Nutzer')}, ${l.seller_type === 'gewerblich' ? 'gewerblich' : 'privat'}<br>
-          <span class="meta">Eingestellt am ${esc(fmtDatum(l.created_at))}</span></p>
+        <div class="anbieter-box">
+          <span class="avatar" aria-hidden="true">${esc((l.profiles?.display_name || 'N').trim().charAt(0).toUpperCase())}</span>
+          <div><b>${esc(l.profiles?.display_name || 'Nutzer')}</b>
+          <span class="meta">${l.seller_type === 'gewerblich' ? 'Gewerblicher Anbieter' : 'Privatperson'} · Anzeige vom ${esc(fmtDatum(l.created_at))}</span></div>
+        </div>
         <p class="hinweis">${l.seller_type === 'gewerblich'
           ? 'Gewerblicher Anbieter: Es gelten die Verbraucherrechte, z. B. das Rücktrittsrecht bei Fernabsatz.'
           : 'Privatverkauf: Kein gesetzliches Rücktrittsrecht, in der Regel ohne Gewährleistung.'}</p>
@@ -370,7 +384,7 @@ async function seiteInserat(id) {
             <button class="btn btn-danger" id="loeschen">Löschen</button>`
           : `
             <button class="btn" id="kontakt" ${l.status === 'verkauft' ? 'disabled' : ''}>Nachricht schreiben</button>
-            <button class="btn btn-ghost btn-small" id="melden">Inserat melden</button>`}
+            <button class="btn btn-ghost btn-small" id="melden">Anzeige melden</button>`}
         </div>
       </div>
     </article>`);
@@ -458,7 +472,7 @@ async function seiteFormular(id) {
 
   render(`
     <section class="formular">
-      <h1>${id ? 'Inserat bearbeiten' : 'Material inserieren'}</h1>
+      <h1>${id ? 'Anzeige bearbeiten' : 'Anzeige aufgeben'}</h1>
       <form id="inserat" novalidate>
         <fieldset>
           <legend>Fotos (bis zu 5)</legend>
@@ -497,7 +511,7 @@ async function seiteFormular(id) {
           Das Material ist frei von verbotenen oder gefährlichen Stoffen (z. B. Asbest) und ich darf es verkaufen.</label>
         <div class="aktionen">
           <a class="btn btn-ghost" href="${id ? `#/inserat/${esc(id)}` : '#/'}">Abbrechen</a>
-          <button class="btn" type="submit">${id ? 'Speichern' : 'Veröffentlichen'}</button>
+          <button class="btn" type="submit">${id ? 'Speichern' : 'Anzeige veröffentlichen'}</button>
         </div>
       </form>
     </section>`);
@@ -602,7 +616,7 @@ async function seiteFormular(id) {
 
 async function seiteMeine() {
   if (brauchtLogin()) return;
-  render('<h1>Meine Inserate</h1><div id="liste" class="raster"><p class="loading">Lädt …</p></div>');
+  render('<h1>Meine Anzeigen</h1><div id="liste" class="raster"><p class="loading">Lädt …</p></div>');
   const { data, error } = await sb.from('listings').select('*').eq('user_id', state.user.id).order('created_at', { ascending: false });
   const box = document.getElementById('liste');
   if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; return; }
