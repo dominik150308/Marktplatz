@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=11';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=11';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=12';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=12';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -354,7 +354,9 @@ async function seiteStart() {
     const file = e.target.files?.[0];
     if (!file) return;
     if (!state.user) { toast('Für die Foto-Suche bitte anmelden.', 'error'); brauchtLogin(); return; }
-    toast('Foto wird erkannt …');
+    const label = document.querySelector('label[for="fotoSuche"]');
+    label.textContent = 'Foto wird erkannt …';
+    label.classList.add('laedt');
     try {
       const daten = await erkenne(file);
       const begriffe = [daten.manufacturer, daten.series, daten.color, daten.dimensions].filter(Boolean).join(' ') || daten.title;
@@ -364,6 +366,9 @@ async function seiteStart() {
       if (plzGueltig(plzWert)) { neu.set('plz', plzWert); neu.set('umkreis', document.getElementById('umkreis').value); }
       location.hash = `#/?${neu.toString()}`;
     } catch (err) { fehler(err, err.message); }
+    label.textContent = 'Mit Foto suchen';
+    label.classList.remove('laedt');
+    e.target.value = '';
   });
 
   document.getElementById('alsSuchauftrag')?.addEventListener('click', () => {
@@ -406,12 +411,27 @@ async function seiteStart() {
 async function erkenne(file) {
   const blob = await bildVerarbeiten(file, 1024, 0.8);
   const image = await blobZuBase64(blob);
-  const { data, error } = await sb.functions.invoke('erkennen', { body: { image, mediaType: 'image/jpeg' } });
-  if (error) {
-    let msg = 'Die Erkennung hat nicht geklappt. Bitte trag die Daten von Hand ein.';
-    try { const j = await error.context?.json?.(); if (j?.error) msg = j.error; } catch { /* egal */ }
-    throw new Error(msg);
-  }
+  const { data: { session } } = await sb.auth.getSession();
+  if (!session) throw new Error('Bitte melde dich an, um die Foto-Erkennung zu nutzen.');
+  // Eigene Anfrage mit Zeitlimit, damit nie endlos geladen wird
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  let res;
+  try {
+    res = await fetch(`${SUPABASE_URL}/functions/v1/erkennen`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}`, apikey: SUPABASE_KEY },
+      body: JSON.stringify({ image, mediaType: 'image/jpeg' }),
+      signal: ctrl.signal,
+    });
+  } catch (err) {
+    throw new Error(err.name === 'AbortError'
+      ? 'Die Erkennung hat zu lange gedauert. Bitte versuch es noch einmal oder trag die Daten von Hand ein.'
+      : 'Keine Verbindung zur Foto-Erkennung. Bitte prüfe dein Internet und versuch es noch einmal.');
+  } finally { clearTimeout(timer); }
+  let data = null;
+  try { data = await res.json(); } catch { /* keine JSON-Antwort */ }
+  if (!res.ok) throw new Error(data?.error || 'Die Erkennung hat nicht geklappt. Bitte trag die Daten von Hand ein.');
   return data;
 }
 

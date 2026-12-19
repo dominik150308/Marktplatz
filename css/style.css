@@ -380,3 +380,4 @@ h1, h2 { letter-spacing: -.01em; }
   .so-gehts ol { grid-template-columns: 1fr; }
   .suchband { padding: 20px 14px 16px; border-radius: 12px; }
 }
+.foto-btn.laedt { opacity: .8; pointer-events: none; }
