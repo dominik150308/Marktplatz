@@ -23,15 +23,15 @@ Marktplatz für Baumaterial-Reste: Finde genau die Fliese, den Farbton oder den 
 | Backend | Supabase, Projekt `nachkauf-finder`, Region Frankfurt (eu-central-1) |
 | Datenbank | `supabase/migrations/` – Tabellen, Sicherheitsregeln (RLS), Trigger |
 | KI | Edge Function `supabase/functions/erkennen` |
-| Hosting | GitHub Pages |
+| Hosting | Netlify (https://resterl.netlify.app), automatisch bei jedem Push auf `main` |
 
 `vendor/supabase.js` ist die gebündelte Supabase-Bibliothek (v2), damit die Seite ohne externe CDNs läuft.
 
 ## Einmalige Einrichtung
 
-1. **GitHub Pages:** Repo → Settings → Pages → Source „Deploy from a branch“, Branch `main`, Ordner `/ (root)`.
+1. **Hosting:** Netlify-Projekt „resterl“ ist mit diesem Repo verbunden. Jeder Push auf `main` geht automatisch online.
 2. **Supabase-Adressen:** Supabase → Authentication → URL Configuration
-   - Site URL: die GitHub-Pages-Adresse, z. B. `https://dominik150308.github.io/Marktplatz/`
+   - Site URL: die GitHub-Pages-Adresse, z. B. `https://resterl.netlify.app/`
    - Redirect URLs: dieselbe Adresse hinzufügen
 3. **KI-Schlüssel:** Supabase → Edge Functions → Secrets → `ANTHROPIC_API_KEY` mit deinem Schlüssel aus der Anthropic Console anlegen.
    Ohne Schlüssel funktioniert alles, nur die KI-Erkennung meldet „Bitte Daten von Hand eintragen“.
