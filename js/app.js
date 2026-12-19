@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=13';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=13';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=14';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=14';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -438,7 +438,7 @@ async function erkenne(file, onStatus = () => {}) {
       if (res.ok) return await res.json();
     } catch { /* Server-KI nicht erreichbar – weiter mit der Browser-Erkennung */ } finally { clearTimeout(timer); }
   }
-  const { lokalErkennen } = await import('./ocr.js?v=13');
+  const { lokalErkennen } = await import('./ocr.js?v=14');
   return lokalErkennen(blob, (status, prog) => {
     const text = STATUS_TEXT[status];
     if (text) onStatus(prog && status === 'recognizing text' ? `${text} ${Math.round(prog * 100)} %` : text);
@@ -533,6 +533,7 @@ async function seiteInserat(id) {
             <button class="btn btn-danger" id="loeschen">Löschen</button>`
           : `
             <button class="btn" id="kontakt" ${l.status === 'verkauft' ? 'disabled' : ''}>Nachricht schreiben</button>
+            <button class="btn btn-ghost" id="kaufen" ${l.status !== 'aktiv' ? 'disabled' : ''}>Kaufanfrage senden</button>
             <button class="btn btn-ghost btn-small" id="melden">Anzeige melden</button>`}
         </div>
       </div>
@@ -569,6 +570,21 @@ async function seiteInserat(id) {
       location.hash = '#/meine';
     });
   } else {
+    const zumChat = async (mitAngebot) => {
+      if (brauchtLogin()) return;
+      const { data: vorhanden } = await sb.from('conversations').select('id')
+        .eq('listing_id', l.id).eq('buyer_id', state.user.id).maybeSingle();
+      let cid = vorhanden?.id;
+      if (!cid) {
+        const { data: neu, error: err } = await sb.from('conversations')
+          .insert({ listing_id: l.id, buyer_id: state.user.id, seller_id: l.user_id }).select('id').single();
+        if (err) return fehler(err);
+        cid = neu.id;
+      }
+      if (mitAngebot) sessionStorage.setItem('angebotOeffnen', cid);
+      location.hash = `#/chat/${cid}`;
+    };
+    document.getElementById('kaufen').addEventListener('click', () => zumChat(true));
     document.getElementById('kontakt').addEventListener('click', async () => {
       if (brauchtLogin()) return;
       const { data: vorhanden } = await sb.from('conversations').select('id')
@@ -962,9 +978,13 @@ async function seiteSuchauftraege() {
 async function seiteNachrichten() {
   if (brauchtLogin()) return;
   render('<h1>Nachrichten</h1><div id="chats"><p class="loading">Lädt …</p></div>');
-  const { data, error } = await sb.from('conversations')
-    .select('id, last_message_at, buyer_id, seller_id, listings(title, photo_paths), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
-    .order('last_message_at', { ascending: false });
+  const [{ data, error }, { data: offene }] = await Promise.all([
+    sb.from('conversations')
+      .select('id, last_message_at, buyer_id, seller_id, listings(title, photo_paths), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
+      .order('last_message_at', { ascending: false }),
+    sb.from('offers').select('conversation_id, seller_id').eq('status', 'offen'),
+  ]);
+  const anfrageFuerMich = new Set((offene || []).filter((o) => o.seller_id === state.user.id).map((o) => o.conversation_id));
   const box = document.getElementById('chats');
   if (error) { box.innerHTML = '<p class="leer">Konnte nicht geladen werden.</p>'; console.error(error); return; }
   box.innerHTML = data.length ? `<ul class="chatliste">${data.map((c) => {
@@ -972,28 +992,33 @@ async function seiteNachrichten() {
     const partner = ichKaufe ? c.seller?.display_name : c.buyer?.display_name;
     const bild = c.listings?.photo_paths?.[0] ? `<img src="${esc(fotoUrl(c.listings.photo_paths[0]))}" alt="">` : '<span class="kein-bild klein"></span>';
     return `<li><a href="#/chat/${esc(c.id)}">${bild}<span class="chat-info"><span><b>${esc(c.listings?.title || 'Inserat')}</b>
-      <span class="meta">${esc(partner || 'Nutzer')}, ${ichKaufe ? 'Anbieter' : 'Interessent'}</span></span><time class="meta">${esc(fmtZeit(c.last_message_at))}</time></span></a></li>`;
+      <span class="meta">${esc(partner || 'Nutzer')}, ${ichKaufe ? 'Anbieter' : 'Interessent'}${anfrageFuerMich.has(c.id) ? ' <span class="tag tag-anfrage">Kaufanfrage offen</span>' : ''}</span></span><time class="meta">${esc(fmtZeit(c.last_message_at))}</time></span></a></li>`;
   }).join('')}</ul>` : '<p class="leer">Noch keine Nachrichten. Schreib einem Anbieter direkt im Inserat.</p>';
 }
 
 async function seiteChat(id) {
   if (brauchtLogin()) return;
   const { data: c, error } = await sb.from('conversations')
-    .select('id, listing_id, buyer_id, seller_id, listings(title), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
+    .select('id, listing_id, buyer_id, seller_id, listings(title, price_cents, status, photo_paths), buyer:profiles!conversations_buyer_id_fkey(display_name), seller:profiles!conversations_seller_id_fkey(display_name)')
     .eq('id', id).maybeSingle();
   if (error || !c) { render('<p class="leer">Diesen Chat gibt es nicht.</p>'); return; }
-  const partner = c.buyer_id === state.user.id ? c.seller?.display_name : c.buyer?.display_name;
+  const ichKaufe = c.buyer_id === state.user.id;
+  const partner = ichKaufe ? c.seller?.display_name : c.buyer?.display_name;
+  const l = c.listings || {};
+  const bild = l.photo_paths?.[0] ? `<img src="${esc(fotoUrl(l.photo_paths[0]))}" alt="">` : '<span class="kein-bild klein"></span>';
 
   render(`
     <section class="chat">
       <div class="chat-kopf">
         <a href="#/nachrichten" class="zurueck">Alle Nachrichten</a>
         <h1>${esc(partner || 'Nutzer')}</h1>
-        <a href="#/inserat/${esc(c.listing_id)}" class="meta">${esc(c.listings?.title || 'Inserat')}</a>
       </div>
+      <a class="chat-anzeige" href="#/inserat/${esc(c.listing_id)}">${bild}
+        <span><b>${esc(l.title || 'Anzeige')}</b><span class="meta">${esc(fmtPreis(l.price_cents))}${l.status && l.status !== 'aktiv' ? ` · ${l.status === 'reserviert' ? 'Reserviert' : 'Verkauft'}` : ''}</span></span></a>
       <p class="hinweis">Teile deine genaue Adresse erst, wenn ihr euch einig seid. Bezahle nie im Voraus an Unbekannte.</p>
       <ol id="verlauf" class="verlauf"><li class="loading">Lädt …</li></ol>
       <form id="senden" class="senden">
+        ${ichKaufe ? '<button type="button" class="btn btn-ghost" id="kaufanfrage" title="Kaufanfrage senden">Kaufanfrage</button>' : ''}
         <label class="sr" for="text">Nachricht</label>
         <textarea id="text" name="text" rows="2" maxlength="2000" required placeholder="Nachricht schreiben …"></textarea>
         <button class="btn" type="submit">Senden</button>
@@ -1002,27 +1027,130 @@ async function seiteChat(id) {
 
   const verlauf = document.getElementById('verlauf');
   const gezeigt = new Set();
-  const zeige = (m) => {
-    if (gezeigt.has(m.id)) return;
-    gezeigt.add(m.id);
+  const STATUS = {
+    offen: ['Offen', 'Wartet auf Antwort'],
+    angenommen: ['Angenommen', ichKaufe ? 'Die Anzeige ist jetzt für dich reserviert. Vereinbart Abholung und Bezahlung im Chat.' : 'Die Anzeige ist jetzt reserviert. Vereinbart Abholung und Bezahlung im Chat.'],
+    abgelehnt: ['Abgelehnt', ichKaufe ? 'Du kannst eine neue Kaufanfrage mit anderem Betrag senden.' : ''],
+    zurueckgezogen: ['Zurückgezogen', ''],
+  };
+  const angebotHtml = (o) => {
+    const vonMir = o.buyer_id === state.user.id;
+    const [titel, info] = STATUS[o.status];
+    const knoepfe = o.status !== 'offen' ? ''
+      : vonMir ? `<button class="btn btn-ghost btn-small" data-zurueck="${esc(o.id)}">Zurückziehen</button>`
+      : `<button class="btn btn-small btn-gruen" data-annehmen="${esc(o.id)}">Annehmen</button><button class="btn btn-ghost btn-small" data-ablehnen="${esc(o.id)}">Ablehnen</button>`;
+    return `<div class="angebot-karte status-${esc(o.status)}">
+        <div class="angebot-kopf"><span>${vonMir ? 'Deine Kaufanfrage' : `Kaufanfrage von ${esc(partner || 'Nutzer')}`}</span><span class="angebot-status">${titel}</span></div>
+        <p class="angebot-betrag">${esc(fmtPreis(o.betrag_cents).replace('Zu verschenken', 'Gratis'))}</p>
+        ${o.nachricht ? `<p class="angebot-text">${esc(o.nachricht)}</p>` : ''}
+        ${info ? `<p class="angebot-info">${esc(info)}</p>` : ''}
+        ${knoepfe ? `<div class="aktionen">${knoepfe}</div>` : ''}
+        <time>${esc(fmtZeit(o.created_at))}</time>
+      </div>`;
+  };
+  const zeige = (eintrag) => {
+    const key = `${eintrag.art}-${eintrag.id}`;
+    const vorhanden = verlauf.querySelector(`[data-key="${key}"]`);
+    if (eintrag.art === 'o' && vorhanden) { vorhanden.innerHTML = angebotHtml(eintrag); return; }
+    if (gezeigt.has(key)) return;
+    gezeigt.add(key);
     verlauf.querySelector('.loading')?.remove();
     verlauf.querySelector('.leer')?.remove();
     const li = document.createElement('li');
-    li.className = m.sender_id === state.user.id ? 'ich' : 'du';
-    li.innerHTML = `<p>${esc(m.body)}</p><time>${esc(fmtZeit(m.created_at))}</time>`;
+    li.dataset.key = key;
+    if (eintrag.art === 'o') {
+      li.className = `angebot ${eintrag.buyer_id === state.user.id ? 'ich' : 'du'}`;
+      li.innerHTML = angebotHtml(eintrag);
+    } else {
+      li.className = eintrag.sender_id === state.user.id ? 'ich' : 'du';
+      li.innerHTML = `<p>${esc(eintrag.body)}</p><time>${esc(fmtZeit(eintrag.created_at))}</time>`;
+    }
     verlauf.appendChild(li);
     li.scrollIntoView({ block: 'end' });
   };
 
-  const { data: msgs } = await sb.from('messages').select('*').eq('conversation_id', id).order('created_at');
-  verlauf.innerHTML = msgs?.length ? '' : '<li class="leer">Schreib die erste Nachricht.</li>';
-  (msgs || []).forEach(zeige);
+  const [{ data: msgs }, { data: offers }] = await Promise.all([
+    sb.from('messages').select('*').eq('conversation_id', id).order('created_at'),
+    sb.from('offers').select('*').eq('conversation_id', id).order('created_at'),
+  ]);
+  const alles = [...(msgs || []).map((m) => ({ ...m, art: 'm' })), ...(offers || []).map((o) => ({ ...o, art: 'o' }))]
+    .sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+  verlauf.innerHTML = alles.length ? '' : `<li class="leer">${ichKaufe ? 'Schreib die erste Nachricht oder schick direkt eine Kaufanfrage.' : 'Noch keine Nachrichten.'}</li>`;
+  alles.forEach(zeige);
 
   const ch = sb.channel(`chat-${id}`)
     .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${id}` },
-      (payload) => zeige(payload.new))
+      (payload) => zeige({ ...payload.new, art: 'm' }))
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'offers', filter: `conversation_id=eq.${id}` },
+      (payload) => {
+        if (!payload.new?.id) return;
+        zeige({ ...payload.new, art: 'o' });
+        if (payload.eventType === 'UPDATE' && payload.new.seller_id !== state.user.id) {
+          if (payload.new.status === 'angenommen') toast('Deine Kaufanfrage wurde angenommen!');
+          if (payload.new.status === 'abgelehnt') toast('Deine Kaufanfrage wurde abgelehnt.');
+        }
+      })
     .subscribe();
   aufraeumen = () => sb.removeChannel(ch);
+
+  verlauf.addEventListener('click', async (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    let res;
+    busy(t, true);
+    if (t.dataset.annehmen) {
+      if (!confirm('Kaufanfrage annehmen? Die Anzeige wird dann für diesen Käufer reserviert und andere offene Anfragen werden abgelehnt.')) { busy(t, false); return; }
+      res = await sb.rpc('angebot_antworten', { p_id: t.dataset.annehmen, p_annehmen: true });
+    } else if (t.dataset.ablehnen) {
+      res = await sb.rpc('angebot_antworten', { p_id: t.dataset.ablehnen, p_annehmen: false });
+    } else if (t.dataset.zurueck) {
+      res = await sb.rpc('angebot_zurueckziehen', { p_id: t.dataset.zurueck });
+    } else { busy(t, false); return; }
+    if (res.error) { busy(t, false); return fehler(res.error, res.error.message); }
+    const { data: neu } = await sb.from('offers').select('*').eq('id', t.dataset.annehmen || t.dataset.ablehnen || t.dataset.zurueck).single();
+    if (neu) zeige({ ...neu, art: 'o' });
+    toast(t.dataset.annehmen ? 'Angenommen. Die Anzeige ist jetzt reserviert.' : t.dataset.ablehnen ? 'Kaufanfrage abgelehnt.' : 'Kaufanfrage zurückgezogen.');
+  });
+
+  const kaufDialog = () => {
+    const offen = verlauf.querySelector('.angebot-karte.status-offen');
+    if (offen && verlauf.querySelector('.angebot.ich .status-offen')) { toast('Du hast schon eine offene Kaufanfrage. Warte auf die Antwort oder zieh sie zurück.', 'error'); return; }
+    const vorschlag = l.price_cents === null || l.price_cents === undefined ? '' : (l.price_cents / 100).toFixed(2).replace('.', ',');
+    modal.innerHTML = `
+      <form id="angebotForm" class="dialog">
+        <h2>Kaufanfrage senden</h2>
+        <p class="hinweis">${esc(l.title || '')}${l.price_cents ? ` · Preis laut Anzeige: ${esc(fmtPreis(l.price_cents))}` : ''}</p>
+        <label>Dein Angebot in €<input name="betrag" inputmode="decimal" required value="${esc(vorschlag)}" placeholder="z. B. 30"></label>
+        <label>Nachricht (freiwillig)<textarea name="nachricht" maxlength="500" rows="3" placeholder="z. B. Ich könnte am Samstag abholen."></textarea></label>
+        <p class="hinweis">Die Anfrage ist erst verbindlich, wenn ${esc(partner || 'der Verkäufer')} annimmt. Bezahlung und Übergabe vereinbart ihr selbst – Resterl wickelt kein Geld ab.</p>
+        <div class="aktionen"><button type="button" class="btn btn-ghost" id="abbrechen">Abbrechen</button><button class="btn" type="submit">Kaufanfrage senden</button></div>
+      </form>`;
+    modal.showModal();
+    document.getElementById('abbrechen').onclick = () => modal.close();
+    document.getElementById('angebotForm').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const f = new FormData(ev.target);
+      const zahl = Number(String(f.get('betrag')).replace(/\s|€/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+      if (!Number.isFinite(zahl) || zahl < 0 || zahl > 100000) { toast('Bitte einen gültigen Betrag eingeben.', 'error'); return; }
+      const btn = ev.target.querySelector('[type=submit]');
+      busy(btn, true);
+      const { data, error: err } = await sb.from('offers').insert({
+        conversation_id: id, listing_id: c.listing_id, buyer_id: c.buyer_id, seller_id: c.seller_id,
+        betrag_cents: Math.round(zahl * 100), nachricht: String(f.get('nachricht') || '').trim() || null,
+      }).select('*').single();
+      busy(btn, false);
+      if (err?.code === '23505') { toast('Du hast schon eine offene Kaufanfrage in diesem Chat.', 'error'); return; }
+      if (err) return fehler(err, 'Die Kaufanfrage konnte nicht gesendet werden. Ist die Anzeige noch verfügbar?');
+      modal.close();
+      zeige({ ...data, art: 'o' });
+      toast('Kaufanfrage gesendet.');
+    });
+  };
+  document.getElementById('kaufanfrage')?.addEventListener('click', kaufDialog);
+  if (ichKaufe && sessionStorage.getItem('angebotOeffnen') === id) {
+    sessionStorage.removeItem('angebotOeffnen');
+    kaufDialog();
+  }
 
   const form = document.getElementById('senden');
   const text = document.getElementById('text');
@@ -1033,14 +1161,14 @@ async function seiteChat(id) {
     e.preventDefault();
     const body = text.value.trim();
     if (!body) return;
-    const btn = form.querySelector('button');
+    const btn = form.querySelector('[type=submit]');
     busy(btn, true);
     const { data, error: err } = await sb.from('messages')
       .insert({ conversation_id: id, sender_id: state.user.id, body }).select('*').single();
     busy(btn, false);
     if (err) return fehler(err);
     text.value = '';
-    zeige(data);
+    zeige({ ...data, art: 'm' });
     text.focus();
   });
 }

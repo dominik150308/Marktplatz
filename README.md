@@ -10,6 +10,7 @@ Marktplatz für Baumaterial-Reste: Finde genau die Fliese, den Farbton oder den 
 - Suche nach Begriff, Kategorie und Umkreis (über die Postleitzahl, ohne Standort-Tracking)
 - Suchaufträge mit automatischen Treffern in Echtzeit
 - Chat zwischen Käufer und Verkäufer in Echtzeit
+- Kaufanfragen im Chat: Käufer schickt Betrag, Verkäufer nimmt an oder lehnt ab (Annahme reserviert die Anzeige automatisch)
 - Status: aktiv, reserviert, verkauft
 - Inserate melden (Meldeweg nach Digital Services Act)
 - Datenexport und Kontolöschung (DSGVO)

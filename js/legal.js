@@ -1,4 +1,4 @@
-import { BETREIBER as B } from './config.js?v=13';
+import { BETREIBER as B } from './config.js?v=14';
 
 // VORLAGEN – vor dem öffentlichen Start ausfüllen und von einer Fachperson
 // (z. B. WKO-Gründerservice, Anwalt) prüfen lassen. Keine Rechtsberatung.
