@@ -1,6 +1,6 @@
 import { createClient } from '../vendor/supabase.js';
-import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=6';
-import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=6';
+import { SUPABASE_URL, SUPABASE_KEY, KATEGORIEN, UMKREIS } from './config.js?v=7';
+import { renderImpressum, renderDatenschutz, renderAgb } from './legal.js?v=7';
 
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
@@ -26,7 +26,8 @@ const fmtPreis = (cents) => {
 const fmtDatum = (iso) => new Date(iso).toLocaleDateString('de-AT', { day: '2-digit', month: '2-digit', year: 'numeric' });
 const fmtZeit = (iso) => new Date(iso).toLocaleString('de-AT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
 
-const fotoUrl = (path) => sb.storage.from('fotos').getPublicUrl(path).data.publicUrl;
+// Demo-Bilder liegen im Repo (Ordner demo/), echte Fotos im Supabase-Speicher.
+const fotoUrl = (path) => (path.startsWith('demo/') ? path : sb.storage.from('fotos').getPublicUrl(path).data.publicUrl);
 
 const optionen = (list, selected, leer) =>
   (leer ? `<option value="">${esc(leer)}</option>` : '') +
@@ -382,7 +383,8 @@ async function seiteInserat(id) {
     });
     document.getElementById('loeschen').addEventListener('click', async () => {
       if (!confirm('Inserat wirklich löschen? Das lässt sich nicht rückgängig machen.')) return;
-      if (l.photo_paths.length) await sb.storage.from('fotos').remove(l.photo_paths);
+      const echte = l.photo_paths.filter((p) => !p.startsWith('demo/'));
+      if (echte.length) await sb.storage.from('fotos').remove(echte);
       const { error: err } = await sb.from('listings').delete().eq('id', l.id);
       if (err) return fehler(err);
       toast('Inserat gelöscht.');
@@ -586,7 +588,8 @@ async function seiteFormular(id) {
       if (id) ergebnis = await sb.from('listings').update(daten).eq('id', id).select('id').single();
       else ergebnis = await sb.from('listings').insert({ ...daten, user_id: state.user.id }).select('id').single();
       if (ergebnis.error) throw ergebnis.error;
-      if (entfernt.length) await sb.storage.from('fotos').remove(entfernt);
+      const zuLoeschen = entfernt.filter((p) => !p.startsWith('demo/'));
+      if (zuLoeschen.length) await sb.storage.from('fotos').remove(zuLoeschen);
       merkePlz(plz);
       toast(id ? 'Gespeichert.' : 'Dein Inserat ist online.');
       location.hash = `#/inserat/${ergebnis.data.id}`;
@@ -905,7 +908,7 @@ async function seiteKonto() {
     busy(btn, true);
     try {
       const { data: meine } = await sb.from('listings').select('photo_paths').eq('user_id', state.user.id);
-      const pfade = (meine || []).flatMap((l) => l.photo_paths);
+      const pfade = (meine || []).flatMap((l) => l.photo_paths).filter((p) => !p.startsWith('demo/'));
       if (pfade.length) await sb.storage.from('fotos').remove(pfade);
       const { error } = await sb.rpc('delete_my_account');
       if (error) throw error;
